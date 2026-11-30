@@ -26,8 +26,9 @@ import { entry } from "./webhook.js";
  * allows, which KIFF checked before tafs asked. tafs asks for it by name, with its read key. It goes to one bare,
  * lowercase address, exactly as sent (never a name or another case, so the address KIFF matched is the one written to),
  * from one of the addresses we receive for, threaded only under one Message-ID it names, once per idempotency key, and
- * under its own day's caps, apart from replies and notices: one for each address of ours (`outboundPerDay`) and one for
- * each recipient (`outboundPerRecipient`), so a taf that went wrong reaches no one more than that.
+ * under its own day's caps, apart from replies and notices: one for each entry of ours it's sent from (a domain entry as
+ * one, so a new local part gives no fresh room: `outboundPerDay`), one for all of them together (`outboundAllPerDay`),
+ * and one for each recipient (`outboundPerRecipient`), so a taf that went wrong reaches no one more than that.
  */
 export interface Reply {
   from: string;
@@ -62,8 +63,10 @@ export interface Sending {
   noticesPerDay: number;
   /** Notices a day to any one address. */
   noticesPerRecipient: number;
-  /** Outbound mails a day from any one address of ours. */
+  /** Outbound mails a day from any one entry of ours (a domain entry as one). */
   outboundPerDay: number;
+  /** Outbound mails a day in all, every account's together. */
+  outboundAllPerDay: number;
   /** Outbound mails a day to any one address. */
   outboundPerRecipient: number;
   /** The addresses and domains we receive for: the send cap counts by the entry an address matches. */
@@ -138,12 +141,16 @@ async function sendOutbound(r: Reply, from: string, to: string, s: Sending): Pro
   if (claimed === "sent") return { status: 200, said: "sent before" };
   if (claimed === "busy") return { status: 409, said: "being sent" };
   const day = s.now().toISOString().slice(0, 10);
-  // Both are counted for each mail, as replies' and notices' caps are.
-  const byAddress = await s.bump(`${day}:outbound:from:${from}`);
+  // All three are counted for each mail, as replies' and notices' caps are. From counts by the entry the address
+  // matches, so changing the local part of an address on a domain entry gives no fresh room.
+  const byEntry = await s.bump(`${day}:outbound:from:${entry(from, ours)}`);
+  const all = await s.bump(`${day}:outbound`);
   const toOne = await s.bump(`${day}:outbound:to:${to}`);
-  if (byAddress > s.outboundPerDay || toOne > s.outboundPerRecipient) {
+  if (byEntry > s.outboundPerDay || all > s.outboundAllPerDay || toOne > s.outboundPerRecipient) {
     await s.done(key, false);
-    return { status: 429, said: toOne > s.outboundPerRecipient ? "over the day's outbound mails to this address" : "over the day's outbound mails from this address" };
+    const said = toOne > s.outboundPerRecipient ? "over the day's outbound mails to this address"
+      : all > s.outboundAllPerDay ? "over the day's outbound mails" : "over the day's outbound mails from this address";
+    return { status: 429, said };
   }
   try {
     await s.transport({ from, to, subject: r.subject, text: r.text, inReplyTo, references: inReplyTo });

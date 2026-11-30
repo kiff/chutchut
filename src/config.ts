@@ -77,6 +77,7 @@ export function config(env: Record<string, string | undefined>): Config {
       noticesPerRecipient: count(env, "CHUTCHUT_NOTICES_PER_RECIPIENT", 100),
       // A door's own send starts small: raised per deployment, as its owner raises the Card's count.
       outboundPerDay: count(env, "CHUTCHUT_OUTBOUND_PER_DAY", 20),
+      outboundAllPerDay: count(env, "CHUTCHUT_OUTBOUND_ALL_PER_DAY", 200),
       outboundPerRecipient: count(env, "CHUTCHUT_OUTBOUND_PER_RECIPIENT", 5),
     },
   };

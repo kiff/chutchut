@@ -36,8 +36,10 @@ export interface Limits {
   noticesPerDay: number;
   /** Notices sent a day to any one address: an owner's copies, or support's reports. */
   noticesPerRecipient: number;
-  /** A door's own sends a day from any one address of ours (send.ts, outbound). */
+  /** A door's own sends a day from any one entry of ours (send.ts, outbound; a domain entry as one). */
   outboundPerDay: number;
+  /** A door's own sends a day in all, every account's together. */
+  outboundAllPerDay: number;
   /** A door's own sends a day to any one address. */
   outboundPerRecipient: number;
 }

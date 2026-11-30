@@ -3,7 +3,7 @@ import { sendReply, type Reply, type Sending } from "../src/send.js";
 
 const now = new Date("2026-11-27T18:00:00Z");
 
-function setup(over: Partial<{ state: string; shown: boolean; clean: boolean; purgeAt: string; perDay: number; accountPerDay: number; noticesPerDay: number; noticesPerRecipient: number; outboundPerDay: number; outboundPerRecipient: number; failSend: number }> = {}) {
+function setup(over: Partial<{ state: string; shown: boolean; clean: boolean; purgeAt: string; perDay: number; accountPerDay: number; noticesPerDay: number; noticesPerRecipient: number; outboundPerDay: number; outboundAllPerDay: number; outboundPerRecipient: number; failSend: number }> = {}) {
   const sent: unknown[] = [];
   const keys = new Map<string, "sending" | "sent" | "failed">();
   const counts = new Map<string, number>();
@@ -28,6 +28,7 @@ function setup(over: Partial<{ state: string; shown: boolean; clean: boolean; pu
     noticesPerDay: over.noticesPerDay ?? 5000,
     noticesPerRecipient: over.noticesPerRecipient ?? 100,
     outboundPerDay: over.outboundPerDay ?? 20,
+    outboundAllPerDay: over.outboundAllPerDay ?? 200,
     outboundPerRecipient: over.outboundPerRecipient ?? 5,
     entries: ["kiff.test"],
     now: () => now,
@@ -177,6 +178,20 @@ describe("send", () => {
     // A reply and a notice are counted apart, so a busy desk never takes them.
     expect(await sendReply(reply(), s)).toEqual({ status: 200, said: "sent" });
     expect(sent).toHaveLength(3);
+  });
+
+  // A domain entry is one sender for the cap: a new local part on it gives no fresh room, and all of them together
+  // have their own cap, so a leaked key can't send without end from our domain.
+  it("counts outbound mails by the entry they're sent from, and all together", async () => {
+    const { s, sent } = setup({ outboundPerDay: 2, outboundPerRecipient: 100 });
+    expect(await sendReply(outbound({ idempotencyKey: "door-send:t1:e1", to: ["a@desk.test"] }), s)).toEqual({ status: 200, said: "sent" });
+    expect(await sendReply(outbound({ idempotencyKey: "door-send:t1:e2", from: "other-desk@kiff.test", to: ["b@desk.test"] }), s)).toEqual({ status: 200, said: "sent" });
+    expect(await sendReply(outbound({ idempotencyKey: "door-send:t1:e3", from: "third-desk@kiff.test", to: ["c@desk.test"] }), s))
+      .toMatchObject({ status: 429, said: "over the day's outbound mails from this address" });
+    const all = setup({ outboundPerDay: 100, outboundAllPerDay: 1, outboundPerRecipient: 100 });
+    expect(await sendReply(outbound({ idempotencyKey: "door-send:t1:g1", to: ["a@desk.test"] }), all.s)).toEqual({ status: 200, said: "sent" });
+    expect(await sendReply(outbound({ idempotencyKey: "door-send:t1:g2", to: ["b@desk.test"] }), all.s)).toMatchObject({ status: 429, said: "over the day's outbound mails" });
+    expect(sent.length + all.sent.length).toBe(3);
   });
 
   it("keeps a reply a reply: without notice, a mail that answers no message is still refused", async () => {

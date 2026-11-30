@@ -73,7 +73,7 @@ async function send(event: UrlEvent) {
   };
   const out = await sendReply(reply, {
     ...sending, perDay: c.limits.inboundPerDay, accountPerDay: c.limits.accountPerDay, noticesPerDay: c.limits.noticesPerDay, noticesPerRecipient: c.limits.noticesPerRecipient,
-    outboundPerDay: c.limits.outboundPerDay, outboundPerRecipient: c.limits.outboundPerRecipient,
+    outboundPerDay: c.limits.outboundPerDay, outboundAllPerDay: c.limits.outboundAllPerDay, outboundPerRecipient: c.limits.outboundPerRecipient,
     entries: c.entries, now: () => new Date(),
     transport: async (r) => {
       await ses.send(new SendEmailCommand({
