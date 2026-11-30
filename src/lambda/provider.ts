@@ -55,7 +55,7 @@ export async function handler(event: UrlEvent) {
 async function send(event: UrlEvent) {
   const text = event.isBase64Encoded ? Buffer.from(event.body ?? "", "base64").toString("utf8") : (event.body ?? "");
   if (text.length > 200_000) return answer(413, { error: "too large" });
-  let b: { from?: unknown; to?: unknown; subject?: unknown; text?: unknown; headers?: Record<string, unknown>; notice?: unknown };
+  let b: { from?: unknown; to?: unknown; subject?: unknown; text?: unknown; headers?: Record<string, unknown>; notice?: unknown; outbound?: unknown };
   try {
     b = JSON.parse(text);
   } catch {
@@ -69,16 +69,18 @@ async function send(event: UrlEvent) {
     ...(typeof h.References === "string" ? { references: h.References } : {}),
     ...(event.headers?.["idempotency-key"] !== undefined ? { idempotencyKey: event.headers["idempotency-key"] } : {}),
     ...(b.notice === true ? { notice: true } : {}),
+    ...(b.outbound === true ? { outbound: true } : {}),
   };
   const out = await sendReply(reply, {
     ...sending, perDay: c.limits.inboundPerDay, accountPerDay: c.limits.accountPerDay, noticesPerDay: c.limits.noticesPerDay, noticesPerRecipient: c.limits.noticesPerRecipient,
+    outboundPerDay: c.limits.outboundPerDay, outboundAllPerDay: c.limits.outboundAllPerDay, outboundPerRecipient: c.limits.outboundPerRecipient,
     entries: c.entries, now: () => new Date(),
     transport: async (r) => {
       await ses.send(new SendEmailCommand({
         FromEmailAddress: r.from, Destination: { ToAddresses: [r.to] },
         Content: { Simple: {
           Subject: { Data: r.subject, Charset: "UTF-8" }, Body: { Text: { Data: r.text, Charset: "UTF-8" } },
-          // A reply is threaded under the message it answers; a notice answers none.
+          // A reply is threaded under the message it answers; a notice answers none; an outbound mail only one it names.
           ...(r.inReplyTo !== "" ? { Headers: [{ Name: "In-Reply-To", Value: r.inReplyTo }, { Name: "References", Value: r.references }] } : {}),
         } },
       }));
