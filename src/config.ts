@@ -75,6 +75,9 @@ export function config(env: Record<string, string | undefined>): Config {
       // Sized for every account's door answers in a day together; each address gets at most as many as one inbox takes.
       noticesPerDay: count(env, "CHUTCHUT_NOTICES_PER_DAY", 5000),
       noticesPerRecipient: count(env, "CHUTCHUT_NOTICES_PER_RECIPIENT", 100),
+      // A door's own send starts small: raised per deployment, as its owner raises the Card's count.
+      outboundPerDay: count(env, "CHUTCHUT_OUTBOUND_PER_DAY", 20),
+      outboundPerRecipient: count(env, "CHUTCHUT_OUTBOUND_PER_RECIPIENT", 5),
     },
   };
 }

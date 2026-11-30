@@ -36,6 +36,10 @@ export interface Limits {
   noticesPerDay: number;
   /** Notices sent a day to any one address: an owner's copies, or support's reports. */
   noticesPerRecipient: number;
+  /** A door's own sends a day from any one address of ours (send.ts, outbound). */
+  outboundPerDay: number;
+  /** A door's own sends a day to any one address. */
+  outboundPerRecipient: number;
 }
 
 export type Filed = {

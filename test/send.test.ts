@@ -3,7 +3,7 @@ import { sendReply, type Reply, type Sending } from "../src/send.js";
 
 const now = new Date("2026-11-27T18:00:00Z");
 
-function setup(over: Partial<{ state: string; shown: boolean; clean: boolean; purgeAt: string; perDay: number; accountPerDay: number; noticesPerDay: number; noticesPerRecipient: number; failSend: number }> = {}) {
+function setup(over: Partial<{ state: string; shown: boolean; clean: boolean; purgeAt: string; perDay: number; accountPerDay: number; noticesPerDay: number; noticesPerRecipient: number; outboundPerDay: number; outboundPerRecipient: number; failSend: number }> = {}) {
   const sent: unknown[] = [];
   const keys = new Map<string, "sending" | "sent" | "failed">();
   const counts = new Map<string, number>();
@@ -27,6 +27,8 @@ function setup(over: Partial<{ state: string; shown: boolean; clean: boolean; pu
     accountPerDay: over.accountPerDay ?? 1000,
     noticesPerDay: over.noticesPerDay ?? 5000,
     noticesPerRecipient: over.noticesPerRecipient ?? 100,
+    outboundPerDay: over.outboundPerDay ?? 20,
+    outboundPerRecipient: over.outboundPerRecipient ?? 5,
     entries: ["kiff.test"],
     now: () => now,
   };
@@ -134,6 +136,47 @@ describe("send", () => {
     expect(await sendReply(notice({ idempotencyKey: "door-owner:2" }), s)).toMatchObject({ status: 429, said: "over the day's notices to this address" });
     expect(await sendReply(notice({ idempotencyKey: "door-owner:3", to: ["other@company.test"] }), s)).toEqual({ status: 200, said: "sent" });
     expect(sent).toHaveLength(2);
+  });
+
+  const outbound = (over: Partial<Reply> = {}): Reply => ({
+    from: "permission-desk@kiff.test", to: ["operator@desk.test"], subject: "Votre demande", text: "Bonjour.",
+    idempotencyKey: "door-send:t1:op_1", outbound: true, ...over,
+  });
+
+  // A door's own send: to the one bare address KIFF matched, exactly as given, from an address of ours, under its own
+  // caps. Never to a name, another case or a list, so the address written to is the one the owner's Card allowed.
+  it("sends an outbound mail to one bare address as given, from one of ours, threaded only under the one it names", async () => {
+    const { s, sent } = setup();
+    expect(await sendReply(outbound(), s)).toEqual({ status: 200, said: "sent" });
+    expect(sent).toEqual([{ from: "permission-desk@kiff.test", to: "operator@desk.test", subject: "Votre demande", text: "Bonjour.", inReplyTo: "", references: "" }]);
+    expect(await sendReply(outbound(), s)).toEqual({ status: 200, said: "sent before" });
+    expect(await sendReply(outbound({ idempotencyKey: "door-send:t1:op_2", inReplyTo: "<x1@desk.test>" }), s)).toEqual({ status: 200, said: "sent" });
+    expect(sent.at(-1)).toMatchObject({ inReplyTo: "<x1@desk.test>", references: "<x1@desk.test>" });
+    expect(sent).toHaveLength(2);
+  });
+
+  it("never sends an outbound mail to a name, another case or several, from an address not ours, or with a header in its thread", async () => {
+    const { s, sent } = setup();
+    for (const to of [["Operator@desk.test"], ["Operator <operator@desk.test>"], ["operator@desk.test", "b@desk.test"], ["operator@desk.test, b@desk.test"]]) {
+      expect((await sendReply(outbound({ to, idempotencyKey: `door-send:t1:${to.join("|").length}` }), s)).status, to.join("|")).toBe(400);
+    }
+    expect(await sendReply(outbound({ from: "boss@elsewhere.test" }), s)).toMatchObject({ status: 403, said: "only from an address of ours" });
+    expect(await sendReply(outbound({ inReplyTo: "<a@x>\r\nBcc: c@d.test" }), s)).toMatchObject({ status: 400 });
+    expect(await sendReply(outbound({ notice: true }), s)).toMatchObject({ status: 400, said: "a notice or an outbound mail, not both" });
+    expect(await sendReply(outbound({ subject: "x\r\nBcc: c@d.test" }), s)).toMatchObject({ status: 400 });
+    expect(sent).toHaveLength(0);
+  });
+
+  it("caps outbound mails from each address of ours and to each recipient, apart from replies and notices", async () => {
+    // Every try is counted, as replies' and notices' are, so a refused one uses room too.
+    const { s, sent } = setup({ outboundPerDay: 3, outboundPerRecipient: 1 });
+    expect(await sendReply(outbound({ idempotencyKey: "door-send:t1:op_a" }), s)).toEqual({ status: 200, said: "sent" });
+    expect(await sendReply(outbound({ idempotencyKey: "door-send:t1:op_b" }), s)).toMatchObject({ status: 429, said: "over the day's outbound mails to this address" });
+    expect(await sendReply(outbound({ idempotencyKey: "door-send:t1:op_c", to: ["second@desk.test"] }), s)).toEqual({ status: 200, said: "sent" });
+    expect(await sendReply(outbound({ idempotencyKey: "door-send:t1:op_d", to: ["third@desk.test"] }), s)).toMatchObject({ status: 429, said: "over the day's outbound mails from this address" });
+    // A reply and a notice are counted apart, so a busy desk never takes them.
+    expect(await sendReply(reply(), s)).toEqual({ status: 200, said: "sent" });
+    expect(sent).toHaveLength(3);
   });
 
   it("keeps a reply a reply: without notice, a mail that answers no message is still refused", async () => {
