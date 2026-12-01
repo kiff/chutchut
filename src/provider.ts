@@ -40,6 +40,9 @@ export function authorized(header: string | undefined, keySha256: string): boole
 /** The message ids tafs cloud asks for: SES's, which tafs's own check accepts. */
 export const MESSAGE_ID = /^[A-Za-z0-9-]{1,100}$/;
 
+/** The headers that say a machine sent a message, passed as written (tafs's `automaticHeaders`). */
+export const AUTO_HEADERS = ["auto-submitted", "precedence", "list-id", "list-unsubscribe", "return-path"] as const;
+
 /** One readable message as tafs cloud's `parseReceived` reads it. */
 /**
  * `filed` is what chutchut proved and filed: the sender's address (for a proven sender), SES's sender check, and the
@@ -51,6 +54,11 @@ export async function receivedJson(messageId: string, raw: Buffer, filed: { at: 
   const m = await simpleParser(raw, { skipHtmlToText: false, skipImageLinks: true, skipTextToHtml: true });
   const one = (v: unknown) => (typeof v === "string" ? v : Array.isArray(v) ? (typeof v[0] === "string" ? v[0] : "") : "");
   const header = (name: string) => one(m.headers.get(name));
+  // As written, unfolded: mailparser files some of these (List-*) under other names, and these are only ever compared.
+  const rawHeader = (name: string) => {
+    const line = m.headerLines.find((h) => h.key === name)?.line ?? "";
+    return line.slice(line.indexOf(":") + 1).replace(/\r?\n[ \t]+/g, " ").trim().slice(0, 300);
+  };
   const list = (a: unknown) => (Array.isArray(a) ? a : a ? [a] : []).flatMap((x: { value?: { address?: string }[] }) => x.value ?? []).map((v) => v.address ?? "").filter((x) => x !== "");
   return {
     id: messageId,
@@ -61,7 +69,9 @@ export async function receivedJson(messageId: string, raw: Buffer, filed: { at: 
     message_id: m.messageId ?? "",
     text: typeof m.text === "string" ? m.text : null,
     html: typeof m.html === "string" ? m.html : null,
-    headers: { references: one(m.references !== undefined ? [].concat(m.references as never).join(" ") : header("references")), "in-reply-to": m.inReplyTo ?? "" },
+    headers: { references: one(m.references !== undefined ? [].concat(m.references as never).join(" ") : header("references")), "in-reply-to": m.inReplyTo ?? "",
+      // What says a machine sent it, so tafs never answers an auto-reply, a bounce or a list on its own; nothing else.
+      ...Object.fromEntries(AUTO_HEADERS.map((h) => [h, rawHeader(h)]).filter(([, v]) => v !== "")) },
     attachments: m.attachments.map((a) => ({ content_disposition: a.contentDisposition ?? "attachment" })),
     // Only for a sender proven here: anything else reaches tafs with none, so it can only knock there.
     authentication: filed.auth !== undefined && agrees(m.from?.value, filed.from) ? filed.auth : null,
