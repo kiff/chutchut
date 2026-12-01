@@ -186,3 +186,16 @@ async function sendNotice(key: string, from: string, to: string, subject: string
   await s.done(key, true);
   return { status: 200, said: "sent" };
 }
+
+/**
+ * The headers every mail sent here carries (RFC 3834): a reply is threaded under the message it answers and says it was
+ * sent automatically (`Auto-Submitted: auto-replied`); a notice, or an outbound mail that answers nothing, says it was
+ * generated automatically (`auto-generated`). So another mailer's autoresponder, and the doors themselves (their reader
+ * knocks on any Auto-Submitted other than "no"), never answer one, and two machines never write to each other.
+ */
+export function sentHeaders(r: { inReplyTo: string; references: string }): Array<{ Name: string; Value: string }> {
+  return [
+    ...(r.inReplyTo !== "" ? [{ Name: "In-Reply-To", Value: r.inReplyTo }, { Name: "References", Value: r.references }] : []),
+    { Name: "Auto-Submitted", Value: r.inReplyTo !== "" ? "auto-replied" : "auto-generated" },
+  ];
+}

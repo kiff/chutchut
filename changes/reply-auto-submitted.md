@@ -1,0 +1,1 @@
+- Every mail sent says a machine sent it (`Auto-Submitted: auto-replied` on a reply, `auto-generated` on a notice or outbound mail), so an autoresponder never answers one.

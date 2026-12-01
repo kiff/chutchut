@@ -1,7 +1,7 @@
 import { DynamoDBClient, GetItemCommand } from "@aws-sdk/client-dynamodb";
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import { dynamoSending, dynamoStore } from "../dynamo.js";
-import { sendReply, type Reply } from "../send.js";
+import { sendReply, sentHeaders, type Reply } from "../send.js";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { config } from "../config.js";
 import { authorized, MESSAGE_ID, readable, receivedJson } from "../provider.js";
@@ -81,7 +81,8 @@ async function send(event: UrlEvent) {
         Content: { Simple: {
           Subject: { Data: r.subject, Charset: "UTF-8" }, Body: { Text: { Data: r.text, Charset: "UTF-8" } },
           // A reply is threaded under the message it answers; a notice answers none; an outbound mail only one it names.
-          ...(r.inReplyTo !== "" ? { Headers: [{ Name: "In-Reply-To", Value: r.inReplyTo }, { Name: "References", Value: r.references }] } : {}),
+          // Each says a machine sent it (sentHeaders).
+          Headers: sentHeaders(r),
         } },
       }));
     },
