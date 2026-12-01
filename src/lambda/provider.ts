@@ -1,6 +1,7 @@
 import { DynamoDBClient, GetItemCommand } from "@aws-sdk/client-dynamodb";
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import { dynamoSending, dynamoStore } from "../dynamo.js";
+import { mimeOf } from "../mime.js";
 import { sendReply, sentHeaders, type Reply } from "../send.js";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { config } from "../config.js";
@@ -54,8 +55,9 @@ export async function handler(event: UrlEvent) {
 // tafs's send(): its body as it posts it, the idempotency key in its header.
 async function send(event: UrlEvent) {
   const text = event.isBase64Encoded ? Buffer.from(event.body ?? "", "base64").toString("utf8") : (event.body ?? "");
-  if (text.length > 200_000) return answer(413, { error: "too large" });
-  let b: { from?: unknown; to?: unknown; subject?: unknown; text?: unknown; headers?: Record<string, unknown>; notice?: unknown; outbound?: unknown };
+  // The text, an HTML alternative and its logo (base64).
+  if (text.length > 900_000) return answer(413, { error: "too large" });
+  let b: { from?: unknown; to?: unknown; subject?: unknown; text?: unknown; html?: unknown; logo?: unknown; headers?: Record<string, unknown>; notice?: unknown; outbound?: unknown };
   try {
     b = JSON.parse(text);
   } catch {
@@ -70,12 +72,20 @@ async function send(event: UrlEvent) {
     ...(event.headers?.["idempotency-key"] !== undefined ? { idempotencyKey: event.headers["idempotency-key"] } : {}),
     ...(b.notice === true ? { notice: true } : {}),
     ...(b.outbound === true ? { outbound: true } : {}),
+    ...(typeof b.html === "string" ? { html: b.html } : {}),
+    ...(typeof b.logo === "string" ? { logo: b.logo } : {}),
   };
   const out = await sendReply(reply, {
     ...sending, perDay: c.limits.inboundPerDay, accountPerDay: c.limits.accountPerDay, noticesPerDay: c.limits.noticesPerDay, noticesPerRecipient: c.limits.noticesPerRecipient,
     outboundPerDay: c.limits.outboundPerDay, outboundAllPerDay: c.limits.outboundAllPerDay, outboundPerRecipient: c.limits.outboundPerRecipient,
     entries: c.entries, now: () => new Date(),
     transport: async (r) => {
+      // tafs's branded mail: the text first, then the HTML and its logo, as raw MIME with the same headers (mime.ts).
+      if (r.html !== undefined) {
+        const raw = mimeOf({ from: r.from, to: r.to, subject: r.subject, text: r.text, html: r.html, ...(r.logo ? { logo: r.logo } : {}), headers: sentHeaders(r) });
+        await ses.send(new SendEmailCommand({ FromEmailAddress: r.from, Destination: { ToAddresses: [r.to] }, Content: { Raw: { Data: raw } } }));
+        return;
+      }
       await ses.send(new SendEmailCommand({
         FromEmailAddress: r.from, Destination: { ToAddresses: [r.to] },
         Content: { Simple: {

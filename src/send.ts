@@ -1,3 +1,4 @@
+import { pngLogo } from "./mime.js";
 import { mailboxes } from "./from.js";
 import { readable } from "./provider.js";
 import { entry } from "./webhook.js";
@@ -42,7 +43,14 @@ export interface Reply {
   notice?: boolean;
   /** A door's own send: see below. */
   outbound?: boolean;
+  /** The same words as HTML (tafs's brand kit layout), sent after the text as an alternative (mime.ts). */
+  html?: string;
+  /** The HTML's logo, a PNG in base64, sent as a part of the mail named `logo`. */
+  logo?: string;
 }
+
+/** What a send may carry besides its text: an HTML alternative and its logo. */
+export interface Rich { html?: string; logo?: string }
 
 export interface Thread { messageId: string; from: string; recipient: string }
 
@@ -54,7 +62,7 @@ export interface Sending {
   claim(key: string): Promise<"new" | "retry" | "sent" | "busy">;
   done(key: string, ok: boolean): Promise<void>;
   bump(counter: string): Promise<number>;
-  transport(reply: { from: string; to: string; subject: string; text: string; inReplyTo: string; references: string }): Promise<void>;
+  transport(reply: { from: string; to: string; subject: string; text: string; inReplyTo: string; references: string } & Rich): Promise<void>;
   /** Replies a day from each configured entry of ours (a catch-all domain as one). */
   perDay: number;
   /** Replies a day for the whole account, all addresses together. */
@@ -89,8 +97,12 @@ export async function sendReply(r: Reply, s: Sending): Promise<Sent> {
   if (to === undefined || from === undefined) return { status: 400, said: "not an address" };
   if (typeof r.subject !== "string" || typeof r.text !== "string" || r.text.length > 100_000 || /[\r\n]/.test(r.subject)) return { status: 400, said: "not a reply" };
   if (r.notice === true && r.outbound === true) return { status: 400, said: "a notice or an outbound mail, not both" };
-  if (r.notice === true) return sendNotice(r.idempotencyKey, from, to, r.subject, r.text, s);
-  if (r.outbound === true) return sendOutbound(r, from, to, s);
+  // An HTML alternative is the same words drawn by tafs; its logo a PNG, and only beside HTML.
+  if (r.html !== undefined && (typeof r.html !== "string" || r.html.length > 300_000)) return { status: 400, said: "not a reply" };
+  if (r.logo !== undefined && (r.html === undefined || typeof r.logo !== "string" || !pngLogo(r.logo))) return { status: 400, said: "a logo is a PNG beside HTML" };
+  const rich: Rich = { ...(r.html !== undefined ? { html: r.html } : {}), ...(r.logo !== undefined ? { logo: r.logo } : {}) };
+  if (r.notice === true) return sendNotice(r.idempotencyKey, from, to, r.subject, r.text, s, rich);
+  if (r.outbound === true) return sendOutbound(r, from, to, s, rich);
   const inReplyTo = (r.inReplyTo ?? "").trim();
   // Each References token a Message-ID, nothing else: no header text can ride along in it.
   const refs = (r.references ?? "").trim().split(/\s+/).filter((x) => x !== "");
@@ -117,7 +129,7 @@ export async function sendReply(r: Reply, s: Sending): Promise<Sent> {
   // Threaded as the message it answers: its references, then its own id.
   const references = [...refs, inReplyTo].filter((x, i, all) => all.indexOf(x) === i).join(" ");
   try {
-    await s.transport({ from, to, subject: r.subject, text: r.text, inReplyTo, references });
+    await s.transport({ from, to, subject: r.subject, text: r.text, inReplyTo, references, ...rich });
   } catch (e) {
     await s.done(r.idempotencyKey, false);
     throw e;
@@ -130,7 +142,7 @@ export async function sendReply(r: Reply, s: Sending): Promise<Sent> {
  * An outbound mail (see above): to one bare lowercase address as given, from one of ours, threaded only under one
  * Message-ID it names, under its two day's caps.
  */
-async function sendOutbound(r: Reply, from: string, to: string, s: Sending): Promise<Sent> {
+async function sendOutbound(r: Reply, from: string, to: string, s: Sending, rich: Rich = {}): Promise<Sent> {
   if (r.to[0] !== to || !/^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@[a-z0-9.-]+$/.test(to)) return { status: 400, said: "one bare lowercase address, as given" };
   const ours = s.entries.map((e) => e.trim().toLowerCase());
   if (!ours.includes(entry(from, ours))) return { status: 403, said: "only from an address of ours" };
@@ -153,7 +165,7 @@ async function sendOutbound(r: Reply, from: string, to: string, s: Sending): Pro
     return { status: 429, said };
   }
   try {
-    await s.transport({ from, to, subject: r.subject, text: r.text, inReplyTo, references: inReplyTo });
+    await s.transport({ from, to, subject: r.subject, text: r.text, inReplyTo, references: inReplyTo, ...rich });
   } catch (e) {
     await s.done(key, false);
     throw e;
@@ -163,7 +175,7 @@ async function sendOutbound(r: Reply, from: string, to: string, s: Sending): Pro
 }
 
 /** A notice (see above): from one of our addresses, to one, never threaded, under its two day's caps. */
-async function sendNotice(key: string, from: string, to: string, subject: string, text: string, s: Sending): Promise<Sent> {
+async function sendNotice(key: string, from: string, to: string, subject: string, text: string, s: Sending, rich: Rich = {}): Promise<Sent> {
   const ours = s.entries.map((e) => e.trim().toLowerCase());
   if (!ours.includes(entry(from, ours))) return { status: 403, said: "only from an address of ours" };
   const claimed = await s.claim(key);
@@ -178,7 +190,7 @@ async function sendNotice(key: string, from: string, to: string, subject: string
     return { status: 429, said: toOne > s.noticesPerRecipient ? "over the day's notices to this address" : "over the day's notices" };
   }
   try {
-    await s.transport({ from, to, subject, text, inReplyTo: "", references: "" });
+    await s.transport({ from, to, subject, text, inReplyTo: "", references: "", ...rich });
   } catch (e) {
     await s.done(key, false);
     throw e;

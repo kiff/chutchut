@@ -1,0 +1,1 @@
+- A send may carry an HTML alternative and a PNG logo as a part of the mail: it goes as raw MIME, the plain text first, with the same threading and `Auto-Submitted` headers. A send without HTML is unchanged.
