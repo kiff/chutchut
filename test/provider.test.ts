@@ -64,6 +64,20 @@ describe("provider", () => {
     expect((await receivedJson("0100abc", raw, { at: "t" })).authentication).toBeNull();
   });
 
+  it("passes the headers that say a machine sent it, as written, and no others", async () => {
+    const raw = Buffer.from([
+      "Return-Path: <>", "From: Mail Delivery <mailer@example.test>", "To: support@kiff.test", "Subject: Away",
+      "Message-ID: <m9@example.test>", "Auto-Submitted: auto-replied", "Precedence: bulk", "List-Id: News\r\n <news.example.test>",
+      "List-Unsubscribe: <mailto:leave@example.test>", "X-Secret: not passed", "", "I'm away.", "",
+    ].join("\r\n"));
+    const j = await receivedJson("id9", raw, { at: "t", recipient: "support@kiff.test" });
+    expect(j.headers).toEqual({ references: "", "in-reply-to": "", "auto-submitted": "auto-replied", precedence: "bulk",
+      "list-id": "News <news.example.test>", "list-unsubscribe": "<mailto:leave@example.test>", "return-path": "<>" });
+    // A person's mail carries none of them.
+    const plain = await receivedJson("id10", Buffer.from(["From: ana@example.test", "To: support@kiff.test", "Subject: s", "", "hi", ""].join("\r\n")), { at: "t" });
+    expect(plain.headers).toEqual({ references: "", "in-reply-to": "" });
+  });
+
   it("answers the filed sender and the address SES delivered to, never a looser reading of the headers", async () => {
     const raw = (from: string, to: string) => Buffer.from([`From: ${from}`, `To: ${to}`, "Subject: s", "Message-ID: <m2@example.test>", "", "hi", ""].join("\r\n"));
     const auth = { spf: "pass", dkim: "pass", dmarc: "pass" };
