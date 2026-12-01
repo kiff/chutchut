@@ -336,6 +336,12 @@ if [[ -n "${CHUTCHUT_PAIRED:-}" ]]; then
 fi
 [[ -f "$DIST/webhook.mjs" && -f "$DIST/reader.mjs" && -f "$DIST/stale.mjs" && -f "$DIST/provider.mjs" ]] \
   || { echo "build the functions first: npm run build" >&2; exit 2; }
+# `up` deploys dist/ as it is: a dist/ built before the checked-out commit (or with uncommitted changes) would ship old
+# code while every function reads "updated". npm run build writes the commit it built from (dist/BUILD).
+BUILT=$(cat "$DIST/BUILD" 2>/dev/null || true)
+CHECKOUT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
+[[ -n "$CHECKOUT" && "$BUILT" == "$CHECKOUT" ]] \
+  || { echo "dist/ was built from ${BUILT:-an unknown commit}, not the checkout ($CHECKOUT): npm run build" >&2; exit 2; }
 ACTIVATE=${CHUTCHUT_ACTIVATE:-}
 [[ -z "$ACTIVATE" || "$ACTIVATE" == yes ]] || { echo "CHUTCHUT_ACTIVATE is yes or unset" >&2; exit 2; }
 
