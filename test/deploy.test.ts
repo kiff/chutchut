@@ -186,6 +186,8 @@ exit 0
     chmodSync(join(dir, "sleep"), 0o755);
     // Stand-in built functions, so the stand-in run needs no build.
     for (const f of ["webhook", "reader", "stale", "provider"]) writeFileSync(join(dir, `${f}.mjs`), "export const handler = () => {};\n");
+    // Built from the checkout, as npm run build writes it.
+    writeFileSync(join(dir, "BUILD"), `${extra.BUILT ?? execFileSync("git", ["rev-parse", "HEAD"]).toString().trim()}\n`);
     const run = spawnSync("bash", ["deploy/aws.sh", "up"], {
       env: {
         PATH: `${dir}:${process.env.PATH}`, CHUTCHUT_BUCKET: "chutchut-inbound-test", CHUTCHUT_RECIPIENTS: "support@example.test",
@@ -287,6 +289,17 @@ exit 0
     const run = upWithStub("never-matches");
     expect(run.status).toBe(0);
     expect(run.out).toContain("chutchut inbound: bucket chutchut-inbound-test");
+  }, 20_000);
+
+  // A dist/ built before the checked-out commit deployed the old provider while every function read "updated".
+  it.skipIf(!modern)("deploys only bundles built from the checked-out commit, before any call to AWS (against a stand-in)", () => {
+    const head = execFileSync("git", ["rev-parse", "HEAD"]).toString().trim();
+    for (const built of ["0000000000000000000000000000000000000000", `${head}-dirty`, "unknown", ""]) {
+      const run = upWithStub("never-matches", { BUILT: built });
+      expect(run.status, built).toBe(2);
+      expect(run.err, built).toContain("npm run build");
+      expect(run.calls.filter((c) => c !== ""), built).toEqual([]);
+    }
   }, 20_000);
 
   it.skipIf(!modern)("refuses a named rule set that doesn't exist, and never creates it (against a stand-in)", () => {
