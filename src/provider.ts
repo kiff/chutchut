@@ -14,14 +14,22 @@ import type { Auth } from "./ses.js";
  * Only mail the scan cleared is ever readable (`readable`).
  */
 
-/** The webhook's body and headers for one readable message. */
+/**
+ * The webhook's body and headers for one readable message. `secret` is the signing secret, or two of them on separate
+ * lines while one rotates: the delivery then carries a signature for each ("v1,<a> v1,<b>"), and tafs cloud takes it
+ * with whichever of the two it holds, so no mail is refused while tafs cloud's side changes.
+ */
 export function signedReceived(secret: string, messageId: string, now: Date): { body: string; headers: Record<string, string> } {
+  const secrets = secret.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (secrets.length === 0 || secrets.length > 2) throw new Error("the webhook secret: one, or two while one rotates");
   const body = JSON.stringify({ type: "email.received", created_at: now.toISOString(), data: { email_id: messageId } });
   const id = `msg_${createHash("sha256").update(messageId).digest("hex").slice(0, 24)}`;
   const timestamp = String(Math.floor(now.getTime() / 1000));
-  const key = secret.startsWith("whsec_") ? Buffer.from(secret.slice("whsec_".length), "base64") : Buffer.from(secret, "utf8");
-  const signature = createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64");
-  return { body, headers: { "content-type": "application/json", "svix-id": id, "svix-timestamp": timestamp, "svix-signature": `v1,${signature}` } };
+  const signature = secrets.map((s) => {
+    const key = s.startsWith("whsec_") ? Buffer.from(s.slice("whsec_".length), "base64") : Buffer.from(s, "utf8");
+    return `v1,${createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64")}`;
+  }).join(" ");
+  return { body, headers: { "content-type": "application/json", "svix-id": id, "svix-timestamp": timestamp, "svix-signature": signature } };
 }
 
 /** Whether a filed item may be read by tafs: cleared by the scan, as mail a proven sender sent or a shown knock. */
