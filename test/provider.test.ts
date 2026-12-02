@@ -27,6 +27,18 @@ describe("provider", () => {
     expect(tafsChecks(secret, headers, body, new Date(now.getTime() + 301_000))).toBe(false);
   });
 
+  it("signs with both secrets while one rotates, so tafs cloud takes it with either, and refuses three or none", () => {
+    const next = "whsec_" + Buffer.from("the next secret, also thirty-two!").toString("base64");
+    const other = "whsec_" + Buffer.from("a secret nobody holds").toString("base64");
+    const { body, headers } = signedReceived(`${secret}\n${next}\n`, "0100abc", now);
+    expect(headers["svix-signature"]!.split(" ")).toHaveLength(2);
+    expect(tafsChecks(secret, headers, body, now)).toBe(true);
+    expect(tafsChecks(next, headers, body, now)).toBe(true);
+    expect(tafsChecks(other, headers, body, now)).toBe(false);
+    expect(() => signedReceived(`${secret}\n${next}\n${other}`, "0100abc", now)).toThrow();
+    expect(() => signedReceived("\n", "0100abc", now)).toThrow();
+  });
+
   it("lets tafs read only what the scan cleared: clean mail, or a shown knock marked clean", () => {
     expect(readable({ state: "clean" })).toBe(true);
     expect(readable({ state: "knock", shown: true, clean: true })).toBe(true);
