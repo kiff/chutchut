@@ -105,7 +105,8 @@ describe("deploy", () => {
       "ssm:GetParameter arn:aws:ssm:eu-west-1:000000000000:parameter/chutchut/webhook-secret",
     ]);
     const send = tafs.provider.Statement.find((x: { Sid: string }) => x.Sid === "SendReplies");
-    expect(send).toMatchObject({ Action: "ses:SendEmail", Resource: ["arn:aws:ses:eu-west-1:000000000000:identity/kiff.test"] });
+    // SES v2 SendEmail with Raw content (a reply with an HTML part and its logo) needs ses:SendRawEmail too.
+    expect(send).toMatchObject({ Action: ["ses:SendEmail", "ses:SendRawEmail"], Resource: ["arn:aws:ses:eu-west-1:000000000000:identity/kiff.test"] });
     expect(actions({ Statement: tafs.provider.Statement.filter((x: { Sid: string }) => x.Sid !== "SendReplies") })).toEqual([
       `dynamodb:GetItem ${table}`, `dynamodb:UpdateItem ${table}`, "s3:GetObject arn:aws:s3:::chutchut-inbound-test/in/*",
       "ssm:GetParameter arn:aws:ssm:eu-west-1:000000000000:parameter/chutchut/read-key",
