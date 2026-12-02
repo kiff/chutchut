@@ -190,7 +190,7 @@ function_policy() { # account function
  {\"Sid\":\"WriteKept\",\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\",\"s3:PutObjectTagging\"],\"Resource\":\"arn:aws:s3:::$BUCKET/kept/*\"}"
       fi ;;
     provider) own="{\"Sid\":\"Table\",\"Effect\":\"Allow\",\"Action\":[\"dynamodb:GetItem\",\"dynamodb:UpdateItem\"],\"Resource\":\"$table\"},
- {\"Sid\":\"SendReplies\",\"Effect\":\"Allow\",\"Action\":\"ses:SendEmail\",\"Resource\":[$(send_identities "$1")]},
+ {\"Sid\":\"SendReplies\",\"Effect\":\"Allow\",\"Action\":[\"ses:SendEmail\",\"ses:SendRawEmail\"],\"Resource\":[$(send_identities "$1")]},
  {\"Sid\":\"ReadIn\",\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::$BUCKET/$PREFIX*\"},
  {\"Sid\":\"ReadKey\",\"Effect\":\"Allow\",\"Action\":\"ssm:GetParameter\",\"Resource\":\"arn:aws:ssm:$REGION:$1:parameter${READ_KEY_PARAM}\"}" ;;
     stale) own="{\"Sid\":\"Table\",\"Effect\":\"Allow\",\"Action\":\"dynamodb:Scan\",\"Resource\":\"$table\"},
