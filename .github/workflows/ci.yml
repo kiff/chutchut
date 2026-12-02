@@ -4,6 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  # By hand, on a pull request's branch, when its pull_request run never started (an Actions
+  # outage). Checked as that pull request would be, changelog included, against `base`.
+  workflow_dispatch:
+    inputs:
+      base:
+        description: The branch the pull request merges into
+        type: choice
+        options: [main]
+        default: main
 
 permissions:
   contents: read
@@ -43,7 +52,7 @@ jobs:
 
   # The changelog entry is one file per pull request (changes/README.md).
   changelog:
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -54,6 +63,6 @@ jobs:
       - run: python3 -W error -m unittest scripts/test_changelog.py
       - name: One fragment, CHANGELOG.md untouched
         env:
-          BASE: ${{ github.base_ref }}
-          BRANCH: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref || inputs.base }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
         run: python3 scripts/changelog.py check --base "origin/$BASE" --branch "$BRANCH"
