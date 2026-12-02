@@ -1,3 +1,5 @@
+import { idShape, isMessageId } from "./ids.js";
+
 /**
  * The reader: what happens to filed mail once GuardDuty has scanned it. GuardDuty tags each object under in/ and
  * sends its result to EventBridge; this takes that event. Nothing reads a message's body before this says it's clean.
@@ -12,6 +14,8 @@
  *   (`notify`), once, only after the scan. tafs reads it once and keeps its own chat copy.
  * - **Waiting too long:** `stale` lists mail still waiting for its scan after a few days, so it's raised before its
  *   30 days run out and nothing a paired sender sent expires unseen.
+ * - **Not a message:** an object under in/ whose name isn't a message id (SES's own AMAZON_SES_SETUP_NOTIFICATION,
+ *   written when a receipt rule's S3 action is set up) is left alone, before anything is read, changed or signed.
  */
 export interface Shelf {
   get(messageId: string): Promise<{ state: string; at: string; shown?: boolean; clean?: boolean; notified?: boolean } | undefined>;
@@ -40,7 +44,8 @@ export interface Reader {
   copy: (fromKey: string, toKey: string) => Promise<void>;
 }
 
-export type Read = "kept" | "told" | "refused" | "held" | "nothing to do" | "not ours";
+export type Read = "kept" | "told" | "refused" | "held" | "nothing to do" | "not ours" | "not a message";
+
 
 const IN = "in/";
 const KEPT = "kept/";
@@ -60,6 +65,10 @@ export async function read(event: unknown, r: Reader): Promise<Read> {
   if (bucket !== r.bucket || typeof key !== "string" || !key.startsWith(IN) || typeof status !== "string") return "not ours";
   const id = key.slice(IN.length);
   if (id === "" || id.includes("/")) return "not ours";
+  if (!isMessageId(id)) {
+    console.warn(`reader: left alone an object under in/ whose name isn't a message id; ${idShape(id)}`);
+    return "not a message";
+  }
   const item = await r.shelf.get(id);
   if (item === undefined) return "nothing to do";
   if (status === "THREATS_FOUND") return (await r.shelf.refuse(id, "malware")) ? "refused" : "nothing to do";

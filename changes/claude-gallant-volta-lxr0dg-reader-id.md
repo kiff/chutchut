@@ -1,0 +1,1 @@
+- chutchut files, reads and tells tafs about messages only: an object under `in/` whose name isn't an SES message id (SES's own `AMAZON_SES_SETUP_NOTIFICATION`, rewritten on each receipt-rule update) is left alone and logged by its shape, so a deploy no longer sends tafs cloud an id its email door refuses (chutchut).

@@ -1,4 +1,5 @@
 import type { Pairing } from "./door.js";
+import { idShape, isMessageId } from "./ids.js";
 import { route, type Auth, type Route } from "./ses.js";
 import { checkSns, type SnsCheck } from "./sns.js";
 
@@ -125,6 +126,11 @@ export async function webhook(body: string, w: Webhook): Promise<Answer> {
   if (m.Type === "UnsubscribeConfirmation") return { status: 200, said: "noted" };
   const r = route(m.Message, await w.paired(), w.bucket);
   if (r === undefined) return { status: 400, said: "not a received message for this bucket" };
+  // Not a message (SES's own setup object): never filed, so nothing reads or tells it. A 200, so SNS doesn't resend it.
+  if (!isMessageId(r.messageId)) {
+    console.warn(`webhook: not filed, a received object whose name isn't a message id; ${idShape(r.messageId)}`);
+    return { status: 200, said: "not a message" };
+  }
   if (await w.store.filed(r.messageId)) return { status: 200, said: "filed before" };
   const now = w.sns.now();
   const at = now.toISOString();

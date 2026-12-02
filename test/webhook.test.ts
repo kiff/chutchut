@@ -182,6 +182,16 @@ describe("webhook", () => {
     expect(confirmed).toHaveLength(1);
   });
 
+  it("files nothing for SES's own setup object, and answers 200 so SNS doesn't send it again", async () => {
+    const { w, store } = setup();
+    for (const id of ["AMAZON_SES_SETUP_NOTIFICATION", "m-1", "M1"]) {
+      expect(await webhook(mail(id, "ana@example.test"), w)).toEqual({ status: 200, said: "not a message" });
+    }
+    expect(store.items).toEqual([]);
+    expect(await webhook(mail("0bv2qg7o5d6hpcm1dlsvbfkcc4jvtke4c0e9uu01", "ana@example.test"), w)).toEqual({ status: 200, said: "filed" });
+    expect(store.items.map((f) => f.messageId)).toEqual(["0bv2qg7o5d6hpcm1dlsvbfkcc4jvtke4c0e9uu01"]);
+  });
+
   it("answers 400 for a checked message that isn't mail for this bucket", async () => {
     const { w, store } = setup();
     expect((await webhook(sns({ Message: '{"notificationType":"Bounce"}' }), w)).status).toBe(400);
