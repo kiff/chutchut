@@ -2,3 +2,7 @@ node_modules
 dist/
 __pycache__/
 .bundle-test-*
+
+# Trail-Code's local code map (AGENTS.md): never committed.
+.trail/
+**/graft/.cache/
