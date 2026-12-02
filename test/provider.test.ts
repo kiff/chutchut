@@ -37,6 +37,8 @@ describe("provider", () => {
     expect(tafsChecks(other, headers, body, now)).toBe(false);
     expect(() => signedReceived(`${secret}\n${next}\n${other}`, "0100abc", now)).toThrow();
     expect(() => signedReceived("\n", "0100abc", now)).toThrow();
+    // A name that isn't a message's is refused before anything is signed, as tafs's door would refuse it.
+    for (const id of ["AMAZON_SES_SETUP_NOTIFICATION", "m-1", ""]) expect(() => signedReceived(secret, id, now)).toThrow("not a message id");
   });
 
   it("lets tafs read only what the scan cleared: clean mail, or a shown knock marked clean", () => {

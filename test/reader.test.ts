@@ -156,6 +156,39 @@ describe("reader, as tafs cloud's mail provider", () => {
   });
 });
 
+describe("reader, an object that isn't a message", () => {
+  // SES writes AMAZON_SES_SETUP_NOTIFICATION under in/ when a receipt rule's S3 action is set up (a deploy), and a
+  // filed item can carry that name: it's never told to tafs, whose door takes only letters, digits and dashes.
+  const notMessages = ["AMAZON_SES_SETUP_NOTIFICATION", "m1.eml", "m+1", "M1", "m-1", "a".repeat(101)];
+
+  it("is left alone in tafs mode, before anything is cleared or signed", async () => {
+    for (const id of notMessages) {
+      const { r, items, told } = setup({ [id]: pending() }, "tafs");
+      expect(await read(scan("in/" + id, "NO_THREATS_FOUND"), r)).toBe("not a message");
+      expect(told).toEqual([]);
+      expect(items[id]).toMatchObject({ state: "pending_scan" });
+      expect(items[id]!.notified).toBeUndefined();
+    }
+  });
+
+  it("is left alone as chutchut's own inbox: never copied, kept or refused", async () => {
+    for (const status of ["NO_THREATS_FOUND", "THREATS_FOUND", "FAILED"]) {
+      const { r, items, copies } = setup({ AMAZON_SES_SETUP_NOTIFICATION: pending() });
+      expect(await read(scan("in/AMAZON_SES_SETUP_NOTIFICATION", status), r)).toBe("not a message");
+      expect(copies).toEqual([]);
+      expect(items.AMAZON_SES_SETUP_NOTIFICATION).toMatchObject({ state: "pending_scan" });
+    }
+  });
+
+  it("still tells tafs about a message id of SES's shape, up to 100 lowercase letters and digits", async () => {
+    const id = "a1".repeat(50);
+    const { r, told } = setup({ [id]: pending() }, "tafs");
+    expect(await read(scan("in/" + id, "NO_THREATS_FOUND"), r)).toBe("told");
+    expect(told).toEqual([id]);
+  });
+
+});
+
 describe("dynamo shelf", () => {
   function fake(conditionFails = false) {
     const sent: any[] = [];

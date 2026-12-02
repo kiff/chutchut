@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { simpleParser } from "mailparser";
 import type { Auth } from "./ses.js";
+import { isMessageId } from "./ids.js";
 
 /**
  * chutchut as tafs cloud's mail provider: the same three things tafs cloud asks of its provider today.
@@ -20,6 +21,8 @@ import type { Auth } from "./ses.js";
  * with whichever of the two it holds, so no mail is refused while tafs cloud's side changes.
  */
 export function signedReceived(secret: string, messageId: string, now: Date): { body: string; headers: Record<string, string> } {
+  // Refused here as tafs's door would refuse it, so nothing is signed for a name that isn't a message's.
+  if (!isMessageId(messageId)) throw new Error("not a message id");
   const secrets = secret.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (secrets.length === 0 || secrets.length > 2) throw new Error("the webhook secret: one, or two while one rotates");
   const body = JSON.stringify({ type: "email.received", created_at: now.toISOString(), data: { email_id: messageId } });
