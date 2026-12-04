@@ -1,1 +1,0 @@
-- `deploy/aws.sh up` deploys only bundles built from the checked-out commit: `npm run build` writes the commit it built from (`dist/BUILD`), and a `dist/` built from another commit, or with changes not committed, is refused before any call to AWS.

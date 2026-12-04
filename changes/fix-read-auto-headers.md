@@ -1,1 +1,0 @@
-- **The provider's read passes the headers that say a machine sent a message.** `Auto-Submitted`, `Precedence`, `List-Id`, `List-Unsubscribe` and `Return-Path` go with the threading headers, as written and unfolded, and only when present; no other header is passed. tafs reads them so a door that answers whoever writes never answers an auto-reply, a bounce or a list.

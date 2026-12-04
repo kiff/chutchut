@@ -1,1 +1,0 @@
-- **A reply with an HTML part and its logo is delivered.** The provider's send role now also allows `ses:SendRawEmail`, which SES requires for a raw-MIME send; without it, every branded reply was refused by SES.

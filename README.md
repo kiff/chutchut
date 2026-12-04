@@ -1,7 +1,35 @@
 # chutchut
 
-**In design: nothing runs yet.**
-
-An inbox for AI agents, on your own domain. Mail arrives at a door: a paired sender goes to an agent that triages and drafts, anyone else knocks and waits for you, a send waits for your approval unless you've allowed that kind of reply, and everything leaves a record.
+An inbox for AI agents, on your own domain. Mail arrives at a door: a paired sender goes to an agent, anyone else knocks and waits for you, what goes out is checked for who it goes to and how often, and everything leaves a record.
 
 Licence: [FSL-1.1-ALv2](LICENSE.md), source-available, not open source.
+
+## What runs today
+
+chutchut runs on AWS, in one region (eu-west-1 by default), and receives mail for the addresses or domains you name.
+
+- **Every message is checked before anything reads it.** SES's spam and virus verdicts refuse a message outright, and GuardDuty scans each raw message for malware. A message's body and attachments are read only once its scan says it's clean; until then it waits, and a message still waiting after three days is raised in a daily alert.
+- **A paired sender's clean mail is kept** for you, outside the 30-day lifecycle that removes every raw message.
+- **Anyone else knocks.** A knock is kept 30 days, listed by its sender and time (never its text), and never sent to an AI unless you hand it to an agent.
+- **Limits per day**: how much mail arrives, how many knocks per sender, per domain and in all, and how many replies, notices and outbound mails go out, each with a default you can change.
+- **Nothing in a message is ever followed as an instruction**, by the code or by an agent.
+
+It runs in one of two modes (`CHUTCHUT_MODE`):
+
+- **`inbox`** (the default): mail is received, scanned and filed as above.
+- **`tafs`**: chutchut is tafs cloud's mail provider. tafs is told of each clean message by a signed webhook, reads it with its own key, and asks chutchut to send. Every send goes to one address, from one of the addresses chutchut receives for, once per idempotency key, and under its own day's caps:
+  - **a reply** goes out only if it answers a message that reached chutchut, was cleared by its scan and is still within its 30 days, and only to the address that message came from;
+  - **a notice** is tafs's own mail that answers no message, such as the copy of an answer to the account's owner;
+  - **an outbound mail** is a door's own send, to an address its owner allowed, exactly as tafs names it.
+
+## Running it
+
+1. `npm ci`, then `npm test` and `npm run build` (Node 22).
+2. `deploy/aws.sh up` with the settings it needs. **Every setting is described at the top of [deploy/aws.sh](deploy/aws.sh)**: the bucket, the addresses it receives for, the paired senders, the mode, and in `tafs` mode the webhook and the two parameters its secrets live in, which their owner puts there, never this script or this repository. The daily limits are read from `CHUTCHUT_*_PER_*` settings, described in [src/config.ts](src/config.ts).
+3. `deploy/aws.sh policies` prints every policy it would set, without calling AWS. `deploy/aws.sh down` takes it back down, and keeps the bucket and the table, which hold mail.
+
+`deploy/aws.sh` is idempotent: a rerun brings each piece back to what the file says. It never prints an account id or an ARN, and it removes nothing on `up`.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), and [changes/README.md](changes/README.md) for the changelog entry each pull request adds.
