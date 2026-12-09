@@ -1,6 +1,7 @@
 """This repository is public, the whole of it: its code, docs and tests say each rule as itself, never where it came from.
 
-So nothing names a planning thread, its project manager, a dated decision, or a team's own name for its working lanes and reviewers.
+So nothing names a planning thread, its project manager, a dated decision, a coding session's link, or a team's own name
+for its working lanes and reviewers.
 Those names are matched by the first 16 hex digits of their SHA-256, so this file doesn't spell them out either. To add
 one: printf %s NAME | sha256sum | cut -c1-16. GitHub logins stay only where they do something: the files in KEEP, with this check and its test.
 
@@ -26,6 +27,8 @@ SAID = re.compile(
     rf"|\bowner(?:'s|,) [0-9]{{1,2}} {MONTH}\b"
     # A status line's own words: a hand-off ("READY" with an arrow) or a board's line ("BOARD:").
     r"|\bREADY\s*(?:→|->)|\bBOARD:"
+    # A coding session's own link: private, and it names the session that wrote the change.
+    r"|claude\.ai/code/session_"
 )
 WORD = re.compile(r"(?<![\w-])[a-z0-9]+(?:-[a-z0-9]+)*(?![\w-])")
 # Where a login does something: who reviews what, who may merge, and their tests and docs.
@@ -39,7 +42,7 @@ SKIP_DIRS = ("changes/",)
 
 
 def named(line):
-    """What in a line names a thread, a lane, its manager or a dated rule; None when nothing does."""
+    """What in a line names a thread, a lane, its manager, a dated rule or a coding session's link; None when nothing does."""
     said = SAID.search(line)
     if said:
         return said.group()
@@ -61,7 +64,7 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8")
         found = in_text(sys.stdin.read().splitlines())
         if found:
-            print("This pull request's text names a thread, a lane, its manager or a dated rule; say what changed and why:")
+            print("This pull request's text names a thread, a lane, its manager, a dated rule or a coding session's link; say what changed and why:")
             print("\n".join(found))
             return 1
         print("clean")
@@ -80,7 +83,7 @@ def main():
             if named(line):
                 found.append(f"{path}:{n}: {line.strip()[:160]}")
     if found:
-        print("Public text names a thread, a lane, its manager or a dated rule; say the rule itself:")
+        print("Public text names a thread, a lane, its manager, a dated rule or a coding session's link; say the rule itself:")
         print("\n".join(found))
         return 1
     print("clean")
