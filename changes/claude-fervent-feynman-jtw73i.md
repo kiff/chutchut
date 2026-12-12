@@ -1,0 +1,1 @@
+- **The public-text check holds the one list of names every public repo shares**: a name is also found inside a longer hyphenated word and in a file's path, and a service's own name in a pull request's text only. A word of many parts is read in a fraction of a second.
