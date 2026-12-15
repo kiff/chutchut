@@ -5,6 +5,7 @@
 # says. It never prints an account id or an ARN, and it removes nothing.
 #
 #   deploy/call.sh up         create or update everything above
+#   deploy/call.sh check      run every check `up` runs before it calls AWS, and stop there
 #   deploy/call.sh policies   print the policies it would set, as JSON, without calling AWS (for review and tests)
 #
 # Environment:
@@ -13,7 +14,10 @@
 #   CHUTCHUT_TAFS_CALL_WEBHOOK     tafs cloud's call webhook (https://…/v1/doors/call)
 #   CHUTCHUT_WEBHOOK_SECRET_PARAM  the SSM SecureString in CHUTCHUT_HOME_REGION holding the webhook's signing secret,
 #                                  put there by its owner, never by this script or in this repository
-#   CHUTCHUT_NAME                  the prefix for the functions and roles (default chutchut)
+#   CHUTCHUT_CALLER_KEY_PARAM      the SSM SecureString in CHUTCHUT_HOME_REGION holding the key callers are counted with
+#                                  (a keyed hash: a plain hash of a phone number is worked back in hours), put there by
+#                                  its owner too
+#   CHUTCHUT_NAME                  the prefix for the functions, roles and Transcribe jobs (default chutchut)
 #   CHUTCHUT_TABLE                 the table calls are filed and counted in (default <name>-mail, deploy/aws.sh's)
 #   CHUTCHUT_HOME_REGION           where that table and the secret are (default eu-west-1)
 #   CHUTCHUT_CALLS_PER_DOOR, CHUTCHUT_CALLS_PER_CALLER, CHUTCHUT_CALLS_PER_DAY   the day's limits (default 20, 3, 100)
@@ -33,7 +37,9 @@
 #     transcribing waits up to 5.
 #
 # The flow itself (the greeting, the gate, the recording of at most 3 minutes, the busy line) is the instance's, made in
-# Connect; this script doesn't publish it.
+# Connect; this script doesn't publish it. The instance must record to nothing else: every recording it makes lands in
+# this bucket, is deleted within a day, and a recording of a call to a door is filed. So `up` refuses an instance that
+# already records to another bucket.
 set -euo pipefail
 
 MODE=${1:-}
@@ -44,15 +50,18 @@ BUCKET=${CHUTCHUT_CALL_BUCKET:-}
 INSTANCE=${CHUTCHUT_CONNECT_INSTANCE:-}
 TABLE=${CHUTCHUT_TABLE:-$NAME-mail}
 SECRET_PARAM=${CHUTCHUT_WEBHOOK_SECRET_PARAM:-}
+CALLER_KEY_PARAM=${CHUTCHUT_CALLER_KEY_PARAM:-}
 PREFIX=calls/
 TRANSCRIPTS=transcripts/
 
 fail() { echo "$1" >&2; exit 2; }
+[[ "$NAME" =~ ^[A-Za-z0-9_-]{1,40}$ ]] || fail "CHUTCHUT_NAME isn't a name"
 [[ "$BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || fail "CHUTCHUT_CALL_BUCKET names the recordings bucket"
 [[ "$INSTANCE" =~ ^arn:aws:connect:([a-z0-9-]+):[0-9]{12}:instance/[0-9a-f-]{36}$ ]] || fail "CHUTCHUT_CONNECT_INSTANCE isn't a Connect instance's ARN"
 [[ "${BASH_REMATCH[1]}" == "$REGION" ]] || fail "the Connect instance isn't in $REGION"
 INSTANCE_ID=${INSTANCE##*/}
 [[ "$SECRET_PARAM" =~ ^/[A-Za-z0-9_./-]+$ ]] || fail "CHUTCHUT_WEBHOOK_SECRET_PARAM isn't an SSM parameter name"
+[[ "$CALLER_KEY_PARAM" =~ ^/[A-Za-z0-9_./-]+$ ]] || fail "CHUTCHUT_CALLER_KEY_PARAM isn't an SSM parameter name"
 [[ "$TABLE" =~ ^[A-Za-z0-9_.-]{3,255}$ ]] || fail "CHUTCHUT_TABLE isn't a table name"
 [[ "$HOME_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ ]] || fail "CHUTCHUT_HOME_REGION isn't a region"
 for v in CHUTCHUT_CALLS_PER_DOOR CHUTCHUT_CALLS_PER_CALLER CHUTCHUT_CALLS_PER_DAY; do
@@ -91,8 +100,9 @@ function_policy() { # account function
   local numbers='{"Sid":"Doors","Effect":"Allow","Action":"connect:ListPhoneNumbersV2","Resource":"*"}'
   case "$2" in
     gate) own="{\"Sid\":\"Count\",\"Effect\":\"Allow\",\"Action\":\"dynamodb:UpdateItem\",\"Resource\":\"$table\"},
- $numbers" ;;
-    call) own="{\"Sid\":\"File\",\"Effect\":\"Allow\",\"Action\":\"dynamodb:PutItem\",\"Resource\":\"$table\"},
+ $numbers,
+ {\"Sid\":\"CallerKey\",\"Effect\":\"Allow\",\"Action\":\"ssm:GetParameter\",\"Resource\":\"arn:aws:ssm:$HOME_REGION:$1:parameter$CALLER_KEY_PARAM\"}" ;;
+    call) own="{\"Sid\":\"File\",\"Effect\":\"Allow\",\"Action\":[\"dynamodb:GetItem\",\"dynamodb:PutItem\",\"dynamodb:UpdateItem\"],\"Resource\":\"$table\"},
  $numbers,
  {\"Sid\":\"Contact\",\"Effect\":\"Allow\",\"Action\":\"connect:DescribeContact\",\"Resource\":\"$INSTANCE/contact/*\"},
  {\"Sid\":\"Recordings\",\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\",\"s3:DeleteObject\"],\"Resource\":[\"arn:aws:s3:::$BUCKET/$PREFIX*\",\"arn:aws:s3:::$BUCKET/$TRANSCRIPTS*\"]},
@@ -118,15 +128,26 @@ storage() {
   printf '%s' "{\"StorageType\":\"S3\",\"S3Config\":{\"BucketName\":\"$BUCKET\",\"BucketPrefix\":\"${PREFIX%/}\"}}"
 }
 
+# The functions' settings. Every value is checked above, so none can carry a quote into this JSON.
+environment() { # tafs-webhook
+  local env="{\"Variables\":{\"CHUTCHUT_NAME\":\"$NAME\",\"CHUTCHUT_TABLE\":\"$TABLE\",\"CHUTCHUT_HOME_REGION\":\"$HOME_REGION\",\"CHUTCHUT_CALL_BUCKET\":\"$BUCKET\",\"CHUTCHUT_CALL_PREFIX\":\"$PREFIX\",\"CHUTCHUT_CONNECT_INSTANCE\":\"$INSTANCE\",\"CHUTCHUT_TAFS_CALL_WEBHOOK\":\"$1\",\"CHUTCHUT_WEBHOOK_SECRET_PARAM\":\"$SECRET_PARAM\",\"CHUTCHUT_CALLER_KEY_PARAM\":\"$CALLER_KEY_PARAM\""
+  local v
+  for v in CHUTCHUT_CALLS_PER_DOOR CHUTCHUT_CALLS_PER_CALLER CHUTCHUT_CALLS_PER_DAY; do
+    [[ -n "${!v:-}" ]] && env+=",\"$v\":\"${!v}\""
+  done
+  printf '%s' "$env}}"
+}
+
 if [[ "$MODE" == policies ]]; then
   # A made-up account, so the shapes can be read and tested with no AWS access.
   a=000000000000
-  printf '%s\n' "{\"bucket\":$(bucket_policy),\"lifecycle\":$(lifecycle),\"lambda_trust\":$(lambda_trust),\"gate\":$(function_policy $a gate),\"call\":$(function_policy $a call),\"notification\":$(notification $a),\"storage\":$(storage)}"
+  printf '%s\n' "{\"bucket\":$(bucket_policy),\"lifecycle\":$(lifecycle),\"lambda_trust\":$(lambda_trust),\"gate\":$(function_policy $a gate),\"call\":$(function_policy $a call),\"notification\":$(notification $a),\"storage\":$(storage),\"environment\":$(environment https://tafs.example.test/v1/doors/call)}"
   exit 0
 fi
-[[ "$MODE" == up ]] || fail "usage: deploy/call.sh up | policies"
+[[ "$MODE" == up || "$MODE" == check ]] || fail "usage: deploy/call.sh up | check | policies"
 TAFS_WEBHOOK=${CHUTCHUT_TAFS_CALL_WEBHOOK:-}
 [[ "$TAFS_WEBHOOK" =~ ^https://[a-z0-9.-]+(:[0-9]+)?/v1/doors/call$ ]] || fail "CHUTCHUT_TAFS_CALL_WEBHOOK isn't tafs cloud's call webhook"
+[[ "$MODE" == check ]] && exit 0
 [[ -f "$DIST/gate.mjs" && -f "$DIST/call.mjs" ]] || fail "build the functions first: npm run build"
 # `up` deploys dist/ as it is, so it must be built from the checked-out commit (npm run build writes it to dist/BUILD).
 BUILT=$(cat "$DIST/BUILD" 2>/dev/null || true)
@@ -165,13 +186,7 @@ function_up() { # name timeout
   local dir; dir=$(mktemp -d)
   cp "$DIST/$1.mjs" "$dir/index.mjs"
   (cd "$dir" && zip -q function.zip index.mjs)
-  # Every value is checked above, so none can carry a quote into this JSON.
-  local env="{\"Variables\":{\"CHUTCHUT_TABLE\":\"$TABLE\",\"CHUTCHUT_HOME_REGION\":\"$HOME_REGION\",\"CHUTCHUT_CALL_BUCKET\":\"$BUCKET\",\"CHUTCHUT_CALL_PREFIX\":\"$PREFIX\",\"CHUTCHUT_CONNECT_INSTANCE\":\"$INSTANCE\",\"CHUTCHUT_TAFS_CALL_WEBHOOK\":\"$TAFS_WEBHOOK\",\"CHUTCHUT_WEBHOOK_SECRET_PARAM\":\"$SECRET_PARAM\""
-  local v
-  for v in CHUTCHUT_CALLS_PER_DOOR CHUTCHUT_CALLS_PER_CALLER CHUTCHUT_CALLS_PER_DAY; do
-    [[ -n "${!v:-}" ]] && env+=",\"$v\":\"${!v}\""
-  done
-  env+="}}"
+  local env; env=$(environment "$TAFS_WEBHOOK")
   if aws lambda get-function --function-name "$fn" --query Configuration.FunctionName >/dev/null 2>&1; then
     aws lambda update-function-code --function-name "$fn" --zip-file "fileb://$dir/function.zip" --query FunctionName >/dev/null
     aws lambda wait function-updated-v2 --function-name "$fn"
@@ -208,6 +223,14 @@ trigger() {
 instance() {
   local existing; existing=$(aws connect list-instance-storage-configs --instance-id "$INSTANCE_ID" --resource-type CALL_RECORDINGS \
     --query 'StorageConfigs[0].AssociationId')
+  if [[ -n "$existing" && "$existing" != None ]]; then
+    local where; where=$(aws connect describe-instance-storage-config --instance-id "$INSTANCE_ID" --resource-type CALL_RECORDINGS \
+      --association-id "$existing" --query 'StorageConfig.S3Config.BucketName')
+    if [[ "$where" != "$BUCKET" ]]; then
+      echo "the instance already records calls to another bucket: its recordings would move here, be deleted in a day, and be filed. Not changed." >&2
+      exit 3
+    fi
+  fi
   if [[ -z "$existing" || "$existing" == None ]]; then
     aws connect associate-instance-storage-config --instance-id "$INSTANCE_ID" --resource-type CALL_RECORDINGS --storage-config "$(storage)" >/dev/null
   else

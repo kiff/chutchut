@@ -245,3 +245,26 @@ export function fileCall(client: Pick<DynamoDBClient, "send">, table: string): (
     }
   };
 }
+
+/** Whether a call is filed, and whether tafs cloud was told of it (its `notified` mark). */
+export function callFiled(client: Pick<DynamoDBClient, "send">, table: string): (callId: string) => Promise<"no" | "filed" | "told"> {
+  return async (callId) => {
+    const got = await client.send(new GetItemCommand({ TableName: table, Key: { pk: { S: `call#${callId}` } }, ConsistentRead: true, ProjectionExpression: "pk, notified" }));
+    if (!got.Item) return "no";
+    return got.Item.notified?.S === "yes" ? "told" : "filed";
+  };
+}
+
+/** Marks a filed call told: once, on a call that's there. */
+export function markCallTold(client: Pick<DynamoDBClient, "send">, table: string): (callId: string) => Promise<void> {
+  return async (callId) => {
+    try {
+      await client.send(new UpdateItemCommand({
+        TableName: table, Key: { pk: { S: `call#${callId}` } }, UpdateExpression: "SET notified = :yes",
+        ConditionExpression: "attribute_exists(pk)", ExpressionAttributeValues: { ":yes": { S: "yes" } },
+      }));
+    } catch (err) {
+      if (!(err instanceof ConditionalCheckFailedException)) throw err;
+    }
+  };
+}

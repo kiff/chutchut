@@ -89,6 +89,10 @@ export interface CallConfig {
   region: string;
   /** chutchut's home region, where the table and the webhook's secret are: only a call's transcript and record cross to it. */
   home: string;
+  /** The deployment's prefix (CHUTCHUT_NAME): its Transcribe jobs are named with it, as their role allows. */
+  name: string;
+  /** The SSM SecureString, in the home region, holding the key callers are counted with. */
+  callerKeyParam: string;
   table: string;
   /** The instance's recordings bucket, and the prefix its recordings are written under (ending "/"). */
   bucket: string;
@@ -112,8 +116,12 @@ export function callConfig(env: Record<string, string | undefined>): CallConfig 
   if (!/^[a-z]{2}(-[a-z]+)+-\d$/.test(home)) throw new Error("CHUTCHUT_HOME_REGION isn't a region");
   const param = need(env, "CHUTCHUT_WEBHOOK_SECRET_PARAM");
   if (!/^\/[A-Za-z0-9_./-]+$/.test(param)) throw new Error("CHUTCHUT_WEBHOOK_SECRET_PARAM isn't an SSM parameter");
+  const callerKeyParam = need(env, "CHUTCHUT_CALLER_KEY_PARAM");
+  if (!/^\/[A-Za-z0-9_./-]+$/.test(callerKeyParam)) throw new Error("CHUTCHUT_CALLER_KEY_PARAM isn't an SSM parameter");
+  const name = env.CHUTCHUT_NAME || "chutchut";
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(name)) throw new Error("CHUTCHUT_NAME isn't a name");
   return {
-    region: need(env, "AWS_REGION"), home, table: need(env, "CHUTCHUT_TABLE"), bucket: need(env, "CHUTCHUT_CALL_BUCKET"), prefix, instance,
+    region: need(env, "AWS_REGION"), home, name, callerKeyParam, table: need(env, "CHUTCHUT_TABLE"), bucket: need(env, "CHUTCHUT_CALL_BUCKET"), prefix, instance,
     tafsWebhook: url, webhookSecretParam: param,
     limits: { perDoor: count(env, "CHUTCHUT_CALLS_PER_DOOR", 20), perCaller: count(env, "CHUTCHUT_CALLS_PER_CALLER", 3), perDay: count(env, "CHUTCHUT_CALLS_PER_DAY", 100) },
   };

@@ -8,6 +8,8 @@ import { createHash, createHmac } from "node:crypto";
  *   day's limits (per door, per caller and in all) the flow says the line is busy and records nothing. A call past one
  *   cap isn't counted against the next.
  * - **A number that is no door** still answers nothing here: its audio is deleted and nothing is kept.
+ * - **Told once:** a call filed but not yet told (tafs cloud didn't take the webhook) is told on the retry, and marked
+ *   told only once it was; the webhook's id is the call's, so a repeat is one delivery.
  * - **The voicemail** is transcribed, then filed with the call's full number (for a person's call back) and its
  *   transcript, and tafs cloud is told by the call's id alone. A voicemail that can't be heard is filed all the same,
  *   so a person calls back. Its audio is deleted whatever happens, once transcribed or failed: nobody listens to it.
@@ -20,18 +22,22 @@ export interface GateDeps {
   limits: { perDoor: number; perCaller: number; perDay: number };
   /** Adds one to a day's counter and answers the new count. */
   bump: (counter: string) => Promise<number>;
+  /** The key callers are counted with (an SSM SecureString): a plain hash of a phone number is worked back in hours. */
+  callerKey: string;
   now: () => Date;
 }
 
 /** Whether the flow takes a call's message: asked once per call, before the greeting's recording starts. */
 export async function gate(door: string, caller: string, d: GateDeps): Promise<"open" | "busy" | "no door"> {
+  if (d.callerKey === "") throw new Error("no key to count callers with");
   if (!(await d.doors()).has(door)) return "no door";
   const day = d.now().toISOString().slice(0, 10);
-  // The caller is counted by a hash of their number, so no counter keeps it. Every withheld caller is one.
-  const who = createHash("sha256").update(caller).digest("hex").slice(0, 16);
+  // The caller is counted by a keyed hash of their number, so no counter keeps it and none is worked back without the
+  // key. Every withheld caller is one. The caller first: one caller past their own limit doesn't spend the door's.
+  const who = createHmac("sha256", d.callerKey).update(caller).digest("hex").slice(0, 32);
   const within =
-    (await d.bump(`${day}:call:door:${door}`)) <= d.limits.perDoor &&
     (await d.bump(`${day}:call:caller:${who}`)) <= d.limits.perCaller &&
+    (await d.bump(`${day}:call:door:${door}`)) <= d.limits.perDoor &&
     (await d.bump(`${day}:call`)) <= d.limits.perDay;
   return within ? "open" : "busy";
 }
@@ -42,10 +48,14 @@ export interface CallDeps {
   /** The voicemail's words and their language, or undefined when nothing could be heard. A failure throws. */
   transcribe: (audioKey: string) => Promise<{ text: string; language: string } | undefined>;
   deleteAudio: (audioKey: string) => Promise<void>;
+  /** Whether a call is filed, and whether tafs cloud was told of it. */
+  filed: (callId: string) => Promise<"no" | "filed" | "told">;
   /** Files a call once, by its id: true if this call filed it. A failure throws, and files nothing. */
   file: (f: Filed) => Promise<boolean>;
   /** Tells tafs cloud a call is readable (the signed call.received webhook). */
   notify: (callId: string) => Promise<void>;
+  /** Marks a filed call told, once tafs cloud took the webhook. */
+  markTold: (callId: string) => Promise<void>;
   now: () => Date;
 }
 
@@ -80,6 +90,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export async function voicemail(v: Voicemail, d: CallDeps): Promise<Took> {
   try {
     if (!(await d.doors()).has(v.door)) return "no door";
+    // A retry (S3 sends the event again when this failed): a call already told is done, and one filed but not told is
+    // told now, without transcribing again, since its audio may be gone.
+    const was = await d.filed(v.contactId);
+    if (was === "told") return "filed before";
+    if (was === "filed") {
+      await d.notify(v.contactId);
+      await d.markTold(v.contactId);
+      return "told";
+    }
     const now = d.now();
     const heard = await d.transcribe(v.audioKey);
     const filed: Filed = {
@@ -89,10 +108,16 @@ export async function voicemail(v: Voicemail, d: CallDeps): Promise<Took> {
     };
     if (!(await d.file(filed))) return "filed before";
     await d.notify(v.contactId);
+    await d.markTold(v.contactId);
     return "told";
   } finally {
     await d.deleteAudio(v.audioKey);
   }
+}
+
+/** The Transcribe job for a call, named with the deployment's prefix, as its role allows (`<name>-call-*`). */
+export function transcriptionJob(name: string, contactId: string): string {
+  return `${name}-call-${contactId}`;
 }
 
 /** A call's id: Connect's contact id, the only shape signed. */
