@@ -98,3 +98,25 @@ describe("dynamo store", () => {
     await expect(store.file({ messageId: "m1", objectKey: "in/m1", at: now().toISOString(), purgeAt, state: "pending_scan" })).rejects.toThrow("dynamo down");
   });
 });
+
+describe("a phone door's filed call", () => {
+  const call = { callId: "3f1c2a4e-0000-4000-8000-000000000001", door: "+5716011234", caller: "+573001234567", last4: "4567", at: "2026-11-27T18:00:00.000Z",
+    seconds: 42, heard: true, transcript: "Quiero saber qué datos tienen.", language: "es-CO", purgeAt };
+
+  it("is filed once by its id, with its words and full number, and expires with its purge", async () => {
+    const db = fake();
+    const { fileCall } = await import("../src/dynamo.js");
+    expect(await fileCall(db, "t")(call)).toBe(true);
+    expect(await fileCall(db, "t")(call)).toBe(false);
+    const item = db.items.get(`call#${call.callId}`)!;
+    expect(item.caller!.S).toBe("+573001234567");
+    expect(item.transcript!.S).toBe("Quiero saber qué datos tienen.");
+    expect(item.heard!.S).toBe("yes");
+    expect(item.expiresAt!.N).toBe(String(Math.floor(Date.parse(purgeAt) / 1000)));
+  });
+
+  it("throws, filing nothing, when DynamoDB fails", async () => {
+    const { fileCall } = await import("../src/dynamo.js");
+    await expect(fileCall(fake("PutItemCommand"), "t")(call)).rejects.toThrow("dynamo down");
+  });
+});
