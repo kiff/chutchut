@@ -29,3 +29,26 @@ describe("config", () => {
     expect(config({ ...env, CHUTCHUT_PAIRED: undefined }).paired.size).toBe(0);
   });
 });
+
+describe("the phone door's settings", () => {
+  const env = {
+    AWS_REGION: "us-east-1", CHUTCHUT_TABLE: "chutchut-calls", CHUTCHUT_CALL_BUCKET: "kiff-connect-recordings", CHUTCHUT_CALL_PREFIX: "connect/kiff-support-desk/",
+    CHUTCHUT_CONNECT_INSTANCE: "arn:aws:connect:us-east-1:123456789012:instance/3f1c2a4e-0000-4000-8000-000000000001",
+    CHUTCHUT_TAFS_CALL_WEBHOOK: "https://cloud.tafs.example/v1/doors/call", CHUTCHUT_WEBHOOK_SECRET_PARAM: "/chutchut/webhook-secret",
+  };
+
+  it("reads the recordings, the instance and tafs cloud's call webhook, with the day's limits", async () => {
+    const { callConfig } = await import("../src/config.js");
+    expect(callConfig(env)).toEqual({ region: "us-east-1", table: "chutchut-calls", bucket: "kiff-connect-recordings", prefix: "connect/kiff-support-desk/",
+      instance: env.CHUTCHUT_CONNECT_INSTANCE, tafsWebhook: env.CHUTCHUT_TAFS_CALL_WEBHOOK, webhookSecretParam: "/chutchut/webhook-secret",
+      limits: { perDoor: 20, perCaller: 3, perDay: 100 } });
+  });
+
+  it("refuses a webhook that isn't tafs cloud's call door, an instance that isn't one, or a prefix that could match another's", async () => {
+    const { callConfig } = await import("../src/config.js");
+    expect(() => callConfig({ ...env, CHUTCHUT_TAFS_CALL_WEBHOOK: "https://cloud.tafs.example/v1/doors/email" })).toThrow();
+    expect(() => callConfig({ ...env, CHUTCHUT_TAFS_CALL_WEBHOOK: "http://cloud.tafs.example/v1/doors/call" })).toThrow();
+    expect(() => callConfig({ ...env, CHUTCHUT_CONNECT_INSTANCE: "kiff-support-desk" })).toThrow();
+    expect(() => callConfig({ ...env, CHUTCHUT_CALL_PREFIX: "connect/kiff-support-desk" })).toThrow();
+  });
+});
