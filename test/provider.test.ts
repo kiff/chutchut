@@ -114,7 +114,7 @@ describe("tafs cloud's read of a call", () => {
   const item = {
     pk: { S: "call#3f1c2a4e-0000-4000-8000-000000000001" }, callId: { S: "3f1c2a4e-0000-4000-8000-000000000001" },
     door: { S: "+5716011234" }, caller: { S: "+573001234567" }, last4: { S: "4567" }, at: { S: "2026-12-16T10:00:00.000Z" },
-    seconds: { N: "42" }, heard: { S: "yes" }, transcript: { S: "Quiero saber qué datos tienen de mí." }, language: { S: "es-US" },
+    seconds: { N: "42" }, heard: { BOOL: true }, transcript: { S: "Quiero saber qué datos tienen de mí." }, language: { S: "es-US" },
     purgeAt: { S: "2027-01-15T10:00:00.000Z" }, expiresAt: { N: "1800000000" },
   };
   const at = new Date("2026-12-16T11:00:00Z");
@@ -136,6 +136,6 @@ describe("tafs cloud's read of a call", () => {
 
   it("names no language when none was heard", () => {
     const { language: _gone, ...rest } = item;
-    expect(callJson({ ...rest, heard: { S: "no" }, transcript: { S: "" } }, at)).toEqual(expect.not.objectContaining({ language: expect.anything() }));
+    expect(callJson({ ...rest, heard: { BOOL: false }, transcript: { S: "" } }, at)).toEqual(expect.not.objectContaining({ language: expect.anything() }));
   });
 });

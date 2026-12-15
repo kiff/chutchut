@@ -26,10 +26,10 @@ function fake(fail?: string) {
       if (command instanceof UpdateItemCommand) {
         const pk = command.input.Key!.pk!.S!;
         const old = items.get(pk);
-        if (command.input.UpdateExpression?.includes("notified")) {
+        if (command.input.UpdateExpression?.includes("told")) {
           // A mark set once, on an item that's there (attribute_exists(pk)).
           if (!old) throw new ConditionalCheckFailedException({ message: "absent", $metadata: {} });
-          items.set(pk, { ...old, notified: { S: "yes" } });
+          items.set(pk, { ...old, told: { BOOL: true } } as never);
           return {};
         }
         const n = Number(old?.n?.N ?? 0) + 1;
@@ -117,7 +117,7 @@ describe("a phone door's filed call", () => {
     const item = db.items.get(`call#${call.callId}`)!;
     expect(item.caller!.S).toBe("+573001234567");
     expect(item.transcript!.S).toBe("Quiero saber qué datos tienen.");
-    expect(item.heard!.S).toBe("yes");
+    expect((item as Record<string, { BOOL?: boolean }>).heard!.BOOL).toBe(true);
     expect(item.expiresAt!.N).toBe(String(Math.floor(Date.parse(purgeAt) / 1000)));
   });
 
@@ -134,12 +134,12 @@ describe("whether a filed call was told", () => {
   it("is no for a call not filed, filed until it's marked told, then told; marked once", async () => {
     const db = fake();
     const { callFiled, fileCall, markCallTold } = await import("../src/dynamo.js");
-    expect(await callFiled(db, "t")(call.callId)).toBe("no");
+    expect(await callFiled(db, "t")(call.callId)).toBe("none");
     await fileCall(db, "t")(call);
     expect(await callFiled(db, "t")(call.callId)).toBe("filed");
     await markCallTold(db, "t")(call.callId);
     expect(await callFiled(db, "t")(call.callId)).toBe("told");
     await markCallTold(db, "t")(call.callId);
-    expect(db.items.get(`call#${call.callId}`)!.notified).toEqual({ S: "yes" });
+    expect((db.items.get(`call#${call.callId}`) as Record<string, unknown>).told).toEqual({ BOOL: true });
   });
 });
