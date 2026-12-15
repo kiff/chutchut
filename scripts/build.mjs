@@ -13,7 +13,7 @@ export const options = {
   external: ["@aws-sdk/*"], sourcemap: true, banner,
 };
 
-export const entries = ["src/lambda/webhook.ts", "src/lambda/reader.ts", "src/lambda/stale.ts", "src/lambda/provider.ts"];
+export const entries = ["src/lambda/webhook.ts", "src/lambda/reader.ts", "src/lambda/stale.ts", "src/lambda/provider.ts", "src/lambda/call.ts"];
 
 // Run as `npm run build`; imported by the test, it builds nothing.
 if (process.argv[1] && process.argv[1].endsWith("build.mjs")) {
