@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { authorized, readable, receivedJson, signedReceived } from "../src/provider.js";
+import { authorized, callJson, readable, receivedJson, signedReceived } from "../src/provider.js";
 
 // tafs cloud's own check of its provider's webhook (runtime/src/cloud/doors/sign.ts, signedWebhook), as written there.
 function tafsChecks(secret: string, h: Record<string, string>, body: string, now: Date): boolean {
@@ -107,5 +107,35 @@ describe("provider", () => {
     // A knock: no proven address, no sender check, the raw From as written.
     const knock = await receivedJson("id4", raw("Bob <bob@stranger.test>", "support@kiff.test"), { at: "t", recipient: "support@kiff.test" });
     expect(knock).toMatchObject({ from: "\"Bob\" <bob@stranger.test>", authentication: null });
+  });
+});
+
+describe("tafs cloud's read of a call", () => {
+  const item = {
+    pk: { S: "call#3f1c2a4e-0000-4000-8000-000000000001" }, callId: { S: "3f1c2a4e-0000-4000-8000-000000000001" },
+    door: { S: "+5716011234" }, caller: { S: "+573001234567" }, last4: { S: "4567" }, at: { S: "2026-12-16T10:00:00.000Z" },
+    seconds: { N: "42" }, heard: { S: "yes" }, transcript: { S: "Quiero saber qué datos tienen de mí." }, language: { S: "es-US" },
+    purgeAt: { S: "2027-01-15T10:00:00.000Z" }, expiresAt: { N: "1800000000" },
+  };
+  const at = new Date("2026-12-16T11:00:00Z");
+
+  it("gives the transcript and the call's record, with the caller's last 4 digits only: the full number stays here", () => {
+    const got = callJson(item, at);
+    expect(got).toEqual({
+      object: "call", id: "3f1c2a4e-0000-4000-8000-000000000001", door: "+5716011234", caller_last4: "4567",
+      created_at: "2026-12-16T10:00:00.000Z", seconds: 42, heard: true, transcript: "Quiero saber qué datos tienen de mí.", language: "es-US",
+    });
+    expect(JSON.stringify(got)).not.toContain("573001234567");
+  });
+
+  it("is nothing past its 30 days, or for an item that isn't a call", () => {
+    expect(callJson(item, new Date("2027-01-15T10:00:01Z"))).toBeUndefined();
+    expect(callJson({ ...item, pk: { S: "msg#0100abc" } }, at)).toBeUndefined();
+    expect(callJson(undefined, at)).toBeUndefined();
+  });
+
+  it("names no language when none was heard", () => {
+    const { language: _gone, ...rest } = item;
+    expect(callJson({ ...rest, heard: { S: "no" }, transcript: { S: "" } }, at)).toEqual(expect.not.objectContaining({ language: expect.anything() }));
   });
 });
