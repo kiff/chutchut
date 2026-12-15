@@ -22,11 +22,21 @@ It runs in one of two modes (`CHUTCHUT_MODE`):
   - **a notice** is tafs's own mail that answers no message, such as the copy of an answer to the account's owner;
   - **an outbound mail** is a door's own send, to an address its owner allowed, exactly as tafs names it.
 
+## The phone door
+
+A number on an Amazon Connect instance (us-east-1) is a door too, with the mail door's rules:
+
+- **Before anything is recorded,** the instance's flow asks the gate: a number that is no door answers nothing, and past a day's limits (per door, per caller and in all) the flow says the line is busy and takes no message. A caller is counted by a hash of their number.
+- **A voicemail** of at most 3 minutes is the flow's own recording. It's transcribed (Amazon Transcribe, us-east-1), then its audio is deleted, whatever happens. The bucket deletes anything left after a day.
+- **Only the transcript and the call's record cross** to chutchut's home region (eu-west-1), filed once by the call's id, and tafs cloud is told by the call's id alone, signed as the mail door's webhook is.
+
 ## Running it
 
 1. `npm ci`, then `npm test` and `npm run build` (Node 22).
 2. `deploy/aws.sh up` with the settings it needs. **Every setting is described at the top of [deploy/aws.sh](deploy/aws.sh)**: the bucket, the addresses it receives for, the paired senders, the mode, and in `tafs` mode the webhook and the two parameters its secrets live in, which their owner puts there, never this script or this repository. The daily limits are read from `CHUTCHUT_*_PER_*` settings, described in [src/config.ts](src/config.ts).
 3. `deploy/aws.sh policies` prints every policy it would set, without calling AWS. `deploy/aws.sh down` takes it back down, and keeps the bucket and the table, which hold mail.
+
+4. For the phone door, `deploy/call.sh up` beside the Connect instance. Its settings are described at the top of [deploy/call.sh](deploy/call.sh); `deploy/call.sh policies` prints its policies without calling AWS.
 
 `deploy/aws.sh` is idempotent: a rerun brings each piece back to what the file says. It never prints an account id or an ARN, and it removes nothing on `up`.
 
