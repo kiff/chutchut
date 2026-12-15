@@ -39,7 +39,7 @@ describe("the phone door's settings", () => {
 
   it("reads the recordings, the instance and tafs cloud's call webhook, with the day's limits", async () => {
     const { callConfig } = await import("../src/config.js");
-    expect(callConfig(env)).toEqual({ region: "us-east-1", table: "chutchut-calls", bucket: "kiff-connect-recordings", prefix: "connect/kiff-support-desk/",
+    expect(callConfig(env)).toEqual({ region: "us-east-1", home: "eu-west-1", table: "chutchut-calls", bucket: "kiff-connect-recordings", prefix: "connect/kiff-support-desk/",
       instance: env.CHUTCHUT_CONNECT_INSTANCE, tafsWebhook: env.CHUTCHUT_TAFS_CALL_WEBHOOK, webhookSecretParam: "/chutchut/webhook-secret",
       limits: { perDoor: 20, perCaller: 3, perDay: 100 } });
   });
@@ -50,5 +50,12 @@ describe("the phone door's settings", () => {
     expect(() => callConfig({ ...env, CHUTCHUT_TAFS_CALL_WEBHOOK: "http://cloud.tafs.example/v1/doors/call" })).toThrow();
     expect(() => callConfig({ ...env, CHUTCHUT_CONNECT_INSTANCE: "kiff-support-desk" })).toThrow();
     expect(() => callConfig({ ...env, CHUTCHUT_CALL_PREFIX: "connect/kiff-support-desk" })).toThrow();
+    expect(() => callConfig({ ...env, CHUTCHUT_HOME_REGION: "eu west" })).toThrow();
+  });
+
+  it("files calls and reads the webhook's secret in chutchut's home region, eu-west-1, not where Connect runs", async () => {
+    const { callConfig } = await import("../src/config.js");
+    expect(callConfig(env).home).toBe("eu-west-1");
+    expect(callConfig({ ...env, CHUTCHUT_HOME_REGION: "eu-central-1" }).home).toBe("eu-central-1");
   });
 });

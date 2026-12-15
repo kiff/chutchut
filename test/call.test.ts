@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { type CallDeps, type Filed, signedCall, voicemail } from "../src/call.js";
+import { type CallDeps, type Filed, type GateDeps, gate, signedCall, voicemail } from "../src/call.js";
 
 const DOOR = "+5716011234";
 const CALLER = "+573001234567";
@@ -13,8 +13,6 @@ function deps(over: Partial<CallDeps> = {}) {
   const deleted: string[] = [];
   const d: CallDeps = {
     doors: async () => new Set([DOOR]),
-    limits: { perDoor: 3, perCaller: 2, perDay: 10 },
-    bump: async (k) => { counts.set(k, (counts.get(k) ?? 0) + 1); return counts.get(k)!; },
     transcribe: async () => ({ text: "Quiero saber qué datos tienen de mí.", language: "es-CO" }),
     deleteAudio: async (k) => { deleted.push(k); },
     file: async (f) => { filed.push(f); return true; },
@@ -22,7 +20,7 @@ function deps(over: Partial<CallDeps> = {}) {
     now: () => NOW,
     ...over,
   };
-  return { d, filed, told, deleted, counts };
+  return { d, filed, told, deleted };
 }
 const vm = (over: object = {}) => ({ contactId: "3f1c2a4e-0000-4000-8000-000000000001", door: DOOR, caller: CALLER, audioKey: "voicemail/3f1c2a4e.wav", seconds: 42, ...over });
 
@@ -58,22 +56,61 @@ describe("a call's voicemail", () => {
     expect(t.told).toEqual([]);
   });
 
-  it("takes no message past a day's limits, per door, per caller and in all, and keeps nothing", async () => {
-    const t = deps();
-    expect(await voicemail(vm({ contactId: "a" }), t.d)).toBe("told");
-    expect(await voicemail(vm({ contactId: "b" }), t.d)).toBe("told");
-    expect(await voicemail(vm({ contactId: "c" }), t.d)).toBe("busy");
-    expect(t.filed.map((f) => f.callId)).toEqual(["a", "b"]);
-    expect(t.deleted).toHaveLength(3);
-    // Another caller still gets in until the door's own limit.
-    expect(await voicemail(vm({ contactId: "d", caller: "+593991234567" }), t.d)).toBe("busy");
-    expect(t.counts.get("2026-12-16:call:door:+5716011234")).toBe(4);
-  });
-
   it("tells tafs once: a retry of a call already filed tells nothing more", async () => {
     const t = deps({ file: async () => false });
     expect(await voicemail(vm(), t.d)).toBe("filed before");
     expect(t.told).toEqual([]);
+  });
+});
+
+function gates(over: Partial<GateDeps> = {}) {
+  const counts = new Map<string, number>();
+  const d: GateDeps = {
+    doors: async () => new Set([DOOR]),
+    limits: { perDoor: 3, perCaller: 2, perDay: 10 },
+    bump: async (k) => { counts.set(k, (counts.get(k) ?? 0) + 1); return counts.get(k)!; },
+    now: () => NOW,
+    ...over,
+  };
+  return { d, counts };
+}
+
+describe("the gate, before anything is recorded", () => {
+  it("opens a door's line for a caller within the day's limits", async () => {
+    expect(await gate(DOOR, CALLER, gates().d)).toBe("open");
+  });
+
+  it("is no door for a number that isn't one, and counts nothing", async () => {
+    const t = gates();
+    expect(await gate("+5716019999", CALLER, t.d)).toBe("no door");
+    expect(t.counts.size).toBe(0);
+  });
+
+  it("says busy past a day's limits, per caller, per door and in all, and a call past one cap isn't counted against the next", async () => {
+    const t = gates();
+    expect(await gate(DOOR, CALLER, t.d)).toBe("open");
+    expect(await gate(DOOR, CALLER, t.d)).toBe("open");
+    expect(await gate(DOOR, CALLER, t.d)).toBe("busy");
+    // Another caller still gets in until the door's own limit.
+    expect(await gate(DOOR, "+593991234567", t.d)).toBe("busy");
+    expect(t.counts.get("2026-12-16:call:door:+5716011234")).toBe(4);
+    expect(t.counts.get("2026-12-16:call")).toBe(2);
+    const all = gates({ limits: { perDoor: 50, perCaller: 50, perDay: 1 } });
+    expect(await gate(DOOR, CALLER, all.d)).toBe("open");
+    expect(await gate(DOOR, "+593991234567", all.d)).toBe("busy");
+  });
+
+  it("counts a caller by a hash of their number, so no counter keeps it", async () => {
+    const t = gates();
+    await gate(DOOR, CALLER, t.d);
+    expect([...t.counts.keys()].join(" ")).not.toMatch(/573001234567|4567/);
+  });
+
+  it("counts every withheld caller as one, so withholding gets no more calls in", async () => {
+    const t = gates();
+    expect(await gate(DOOR, "unknown", t.d)).toBe("open");
+    expect(await gate(DOOR, "unknown", t.d)).toBe("open");
+    expect(await gate(DOOR, "unknown", t.d)).toBe("busy");
   });
 });
 
