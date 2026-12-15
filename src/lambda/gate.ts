@@ -1,0 +1,22 @@
+import { ConnectClient } from "@aws-sdk/client-connect";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { gate } from "../call.js";
+import { callConfig } from "../config.js";
+import { dynamoStore } from "../dynamo.js";
+import { callerOf } from "../recording.js";
+import { claimed } from "./doors.js";
+
+// The gate Connect's flow invokes before it records anything: "yes" takes the caller's message, anything else has the
+// flow say the line is busy and hang up. Connect gives a flow's function a few seconds, so this does nothing else.
+const c = callConfig(process.env);
+const connect = new ConnectClient({ region: c.region });
+const store = dynamoStore(new DynamoDBClient({ region: c.home }), c.table, () => new Date());
+
+export async function handler(event: unknown): Promise<{ open: "yes" | "no" }> {
+  const call = callerOf(event);
+  if (call === undefined) return { open: "no" };
+  const took = await gate(call.door, call.caller, {
+    doors: () => claimed(connect, c.instance), limits: c.limits, bump: (k) => store.bump(k), now: () => new Date(),
+  });
+  return { open: took === "open" ? "yes" : "no" };
+}

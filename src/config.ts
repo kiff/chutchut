@@ -85,7 +85,10 @@ export function config(env: Record<string, string | undefined>): Config {
 
 /** What the phone door's function reads (`deploy/aws.sh` sets it): Connect's recordings, the instance, tafs cloud's call door. */
 export interface CallConfig {
+  /** Where Connect, the recordings and Transcribe run (us-east-1). */
   region: string;
+  /** chutchut's home region, where the table and the webhook's secret are: only a call's transcript and record cross to it. */
+  home: string;
   table: string;
   /** The instance's recordings bucket, and the prefix its recordings are written under (ending "/"). */
   bucket: string;
@@ -105,10 +108,12 @@ export function callConfig(env: Record<string, string | undefined>): CallConfig 
   if (!/^https:\/\/[a-z0-9.-]+(:\d+)?\/v1\/doors\/call$/.test(url)) throw new Error("CHUTCHUT_TAFS_CALL_WEBHOOK isn't tafs cloud's call webhook");
   const prefix = need(env, "CHUTCHUT_CALL_PREFIX");
   if (!/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*\/$/.test(prefix)) throw new Error("CHUTCHUT_CALL_PREFIX is a path ending in /");
+  const home = env.CHUTCHUT_HOME_REGION || "eu-west-1";
+  if (!/^[a-z]{2}(-[a-z]+)+-\d$/.test(home)) throw new Error("CHUTCHUT_HOME_REGION isn't a region");
   const param = need(env, "CHUTCHUT_WEBHOOK_SECRET_PARAM");
   if (!/^\/[A-Za-z0-9_./-]+$/.test(param)) throw new Error("CHUTCHUT_WEBHOOK_SECRET_PARAM isn't an SSM parameter");
   return {
-    region: need(env, "AWS_REGION"), table: need(env, "CHUTCHUT_TABLE"), bucket: need(env, "CHUTCHUT_CALL_BUCKET"), prefix, instance,
+    region: need(env, "AWS_REGION"), home, table: need(env, "CHUTCHUT_TABLE"), bucket: need(env, "CHUTCHUT_CALL_BUCKET"), prefix, instance,
     tafsWebhook: url, webhookSecretParam: param,
     limits: { perDoor: count(env, "CHUTCHUT_CALLS_PER_DOOR", 20), perCaller: count(env, "CHUTCHUT_CALLS_PER_CALLER", 3), perDay: count(env, "CHUTCHUT_CALLS_PER_DAY", 100) },
   };

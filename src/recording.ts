@@ -46,3 +46,15 @@ export function voicemailOf(c: Contact, audioKey: string): Voicemail | undefined
     ? Math.max(0, Math.round((c.DisconnectTimestamp.getTime() - c.InitiationTimestamp.getTime()) / 1000)) : 0;
   return { contactId: c.Id, door, caller: typeof caller === "string" && caller !== "" ? caller : "unknown", audioKey, seconds };
 }
+
+interface FlowEvent { Details?: { ContactData?: Contact } }
+
+/** The number called and the caller, from the contact Connect's flow sends the gate: never from a parameter or anything said. */
+export function callerOf(event: unknown): { door: string; caller: string } | undefined {
+  const c = typeof event === "object" && event !== null ? (event as FlowEvent).Details?.ContactData : undefined;
+  if (c?.Channel !== "VOICE") return undefined;
+  const door = c.SystemEndpoint?.Address;
+  if (typeof door !== "string" || door === "") return undefined;
+  const caller = c.CustomerEndpoint?.Address;
+  return { door, caller: typeof caller === "string" && caller !== "" ? caller : "unknown" };
+}

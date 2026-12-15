@@ -4,21 +4,41 @@ import { createHash, createHmac } from "node:crypto";
  * A phone door: a number that belongs to a taf, as an address of ours does. A call to it leaves a voicemail of at most
  * 3 minutes (Connect's flow); this takes that voicemail once its audio is in the bucket.
  *
- * - **A number that is no door** answers nothing: its audio is deleted and nothing is kept.
- * - **A day's limits,** per door, per caller and in all: past one, the flow says the line is busy, and the audio is
- *   deleted. A call past one cap isn't counted against the next.
+ * - **The gate,** which the flow asks before it records anything: a number that is no door answers nothing, and past a
+ *   day's limits (per door, per caller and in all) the flow says the line is busy and records nothing. A call past one
+ *   cap isn't counted against the next.
+ * - **A number that is no door** still answers nothing here: its audio is deleted and nothing is kept.
  * - **The voicemail** is transcribed, then filed with the call's full number (for a person's call back) and its
  *   transcript, and tafs cloud is told by the call's id alone. A voicemail that can't be heard is filed all the same,
  *   so a person calls back. Its audio is deleted whatever happens, once transcribed or failed: nobody listens to it.
  * - Filed is kept 30 days, then purged, as mail is. tafs cloud reads the call with its own key and keeps its case.
  * - **Nothing said is followed as an instruction,** here or by a taf.
  */
-export interface CallDeps {
+export interface GateDeps {
   /** The numbers that are doors (E.164), as tafs cloud attached them. */
   doors: () => Promise<ReadonlySet<string>>;
   limits: { perDoor: number; perCaller: number; perDay: number };
   /** Adds one to a day's counter and answers the new count. */
   bump: (counter: string) => Promise<number>;
+  now: () => Date;
+}
+
+/** Whether the flow takes a call's message: asked once per call, before the greeting's recording starts. */
+export async function gate(door: string, caller: string, d: GateDeps): Promise<"open" | "busy" | "no door"> {
+  if (!(await d.doors()).has(door)) return "no door";
+  const day = d.now().toISOString().slice(0, 10);
+  // The caller is counted by a hash of their number, so no counter keeps it. Every withheld caller is one.
+  const who = createHash("sha256").update(caller).digest("hex").slice(0, 16);
+  const within =
+    (await d.bump(`${day}:call:door:${door}`)) <= d.limits.perDoor &&
+    (await d.bump(`${day}:call:caller:${who}`)) <= d.limits.perCaller &&
+    (await d.bump(`${day}:call`)) <= d.limits.perDay;
+  return within ? "open" : "busy";
+}
+
+export interface CallDeps {
+  /** The numbers that are doors (E.164), as tafs cloud attached them. */
+  doors: () => Promise<ReadonlySet<string>>;
   /** The voicemail's words and their language, or undefined when nothing could be heard. A failure throws. */
   transcribe: (audioKey: string) => Promise<{ text: string; language: string } | undefined>;
   deleteAudio: (audioKey: string) => Promise<void>;
@@ -53,7 +73,7 @@ export interface Filed {
   purgeAt: string;
 }
 
-export type Took = "no door" | "busy" | "told" | "filed before";
+export type Took = "no door" | "told" | "filed before";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -61,14 +81,6 @@ export async function voicemail(v: Voicemail, d: CallDeps): Promise<Took> {
   try {
     if (!(await d.doors()).has(v.door)) return "no door";
     const now = d.now();
-    const day = now.toISOString().slice(0, 10);
-    // The caller is counted by a hash of their number, so no counter keeps it.
-    const caller = createHash("sha256").update(v.caller).digest("hex").slice(0, 16);
-    const within =
-      (await d.bump(`${day}:call:door:${v.door}`)) <= d.limits.perDoor &&
-      (await d.bump(`${day}:call:caller:${caller}`)) <= d.limits.perCaller &&
-      (await d.bump(`${day}:call`)) <= d.limits.perDay;
-    if (!within) return "busy";
     const heard = await d.transcribe(v.audioKey);
     const filed: Filed = {
       callId: v.contactId, door: v.door, caller: v.caller, last4: v.caller.replace(/\D/g, "").slice(-4), at: now.toISOString(),
