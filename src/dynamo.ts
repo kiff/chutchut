@@ -230,9 +230,9 @@ export function dynamoSending(client: Pick<DynamoDBClient, "send">, table: strin
  */
 export function fileCall(client: Pick<DynamoDBClient, "send">, table: string): (f: import("./call.js").Filed) => Promise<boolean> {
   return async (f) => {
-    const fields: Record<string, { S: string } | { N: string }> = {
+    const fields: Record<string, { S: string } | { N: string } | { BOOL: boolean }> = {
       pk: { S: `call#${f.callId}` }, callId: { S: f.callId }, door: { S: f.door }, caller: { S: f.caller }, last4: { S: f.last4 },
-      at: { S: f.at }, seconds: { N: String(f.seconds) }, heard: { S: f.heard ? "yes" : "no" }, transcript: { S: f.transcript },
+      at: { S: f.at }, seconds: { N: String(f.seconds) }, heard: { BOOL: f.heard }, transcript: { S: f.transcript },
       purgeAt: { S: f.purgeAt }, expiresAt: { N: String(Math.floor(Date.parse(f.purgeAt) / 1000)) },
     };
     if (f.language !== undefined) fields.language = { S: f.language };
@@ -246,12 +246,12 @@ export function fileCall(client: Pick<DynamoDBClient, "send">, table: string): (
   };
 }
 
-/** Whether a call is filed, and whether tafs cloud was told of it (its `notified` mark). */
-export function callFiled(client: Pick<DynamoDBClient, "send">, table: string): (callId: string) => Promise<"no" | "filed" | "told"> {
+/** Whether a call is filed, and whether tafs cloud was told of it (its `told` mark). */
+export function callFiled(client: Pick<DynamoDBClient, "send">, table: string): (callId: string) => Promise<"none" | "filed" | "told"> {
   return async (callId) => {
-    const got = await client.send(new GetItemCommand({ TableName: table, Key: { pk: { S: `call#${callId}` } }, ConsistentRead: true, ProjectionExpression: "pk, notified" }));
-    if (!got.Item) return "no";
-    return got.Item.notified?.S === "yes" ? "told" : "filed";
+    const got = await client.send(new GetItemCommand({ TableName: table, Key: { pk: { S: `call#${callId}` } }, ConsistentRead: true, ProjectionExpression: "pk, told" }));
+    if (!got.Item) return "none";
+    return got.Item.told?.BOOL === true ? "told" : "filed";
   };
 }
 
@@ -260,8 +260,8 @@ export function markCallTold(client: Pick<DynamoDBClient, "send">, table: string
   return async (callId) => {
     try {
       await client.send(new UpdateItemCommand({
-        TableName: table, Key: { pk: { S: `call#${callId}` } }, UpdateExpression: "SET notified = :yes",
-        ConditionExpression: "attribute_exists(pk)", ExpressionAttributeValues: { ":yes": { S: "yes" } },
+        TableName: table, Key: { pk: { S: `call#${callId}` } }, UpdateExpression: "SET told = :told",
+        ConditionExpression: "attribute_exists(pk)", ExpressionAttributeValues: { ":told": { BOOL: true } },
       }));
     } catch (err) {
       if (!(err instanceof ConditionalCheckFailedException)) throw err;

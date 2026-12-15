@@ -95,7 +95,7 @@ function agrees(raw: { address?: string }[] | undefined, proven: string | undefi
   return proven !== undefined && raw?.length === 1 && (raw[0]?.address ?? "").toLowerCase() === proven.toLowerCase();
 }
 
-type Attr = { S?: string; N?: string };
+type Attr = { S?: string; N?: string; BOOL?: boolean };
 
 /**
  * tafs cloud's read of one call (GET /calls/{id}): the transcript and the call's record, with the caller's last 4
@@ -106,7 +106,7 @@ export function callJson(item: Record<string, Attr> | undefined, now: Date): Rec
   if (!item || !item.pk?.S?.startsWith("call#") || !(Date.parse(item.purgeAt?.S ?? "") > now.getTime())) return undefined;
   return {
     object: "call", id: item.callId?.S ?? item.pk.S.slice("call#".length), door: item.door?.S ?? "", caller_last4: item.last4?.S ?? "",
-    created_at: item.at?.S ?? "", seconds: Number(item.seconds?.N ?? "0"), heard: item.heard?.S === "yes", transcript: item.transcript?.S ?? "",
+    created_at: item.at?.S ?? "", seconds: Number(item.seconds?.N ?? "0"), heard: item.heard?.BOOL === true, transcript: item.transcript?.S ?? "",
     ...(item.language?.S ? { language: item.language.S } : {}),
   };
 }

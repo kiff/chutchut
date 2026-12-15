@@ -7,7 +7,7 @@ import { callerOf } from "../recording.js";
 import { claimed } from "./doors.js";
 import { secret } from "./secrets.js";
 
-// The gate Connect's flow invokes before it records anything: "yes" takes the caller's message, anything else has the
+// The gate Connect's flow invokes before it records anything: `gate` open takes the caller's message, anything else has the
 // flow say the line is busy and hang up. Connect gives a flow's function a few seconds, so this does nothing else.
 const c = callConfig(process.env);
 const connect = new ConnectClient({ region: c.region });
@@ -19,11 +19,11 @@ async function doors(): Promise<ReadonlySet<string>> {
   return known.doors;
 }
 
-export async function handler(event: unknown): Promise<{ open: "yes" | "no" }> {
+export async function handler(event: unknown): Promise<{ gate: "open" | "busy" | "no door" }> {
   const call = callerOf(event);
-  if (call === undefined) return { open: "no" };
+  if (call === undefined) return { gate: "no door" };
   const took = await gate(call.door, call.caller, {
     doors, limits: c.limits, bump: (k) => store.bump(k), callerKey: await secret(c.home, c.callerKeyParam), now: () => new Date(),
   });
-  return { open: took === "open" ? "yes" : "no" };
+  return { gate: took };
 }

@@ -64,7 +64,7 @@ async function readCall(id: string) {
     TableName: c.table, Key: { pk: { S: `call#${id}` } }, ConsistentRead: true,
     ProjectionExpression: fields.map((f) => `#${f}`).join(", "), ExpressionAttributeNames: Object.fromEntries(fields.map((f) => [`#${f}`, f])),
   }));
-  const out = callJson(got.Item as Record<string, { S?: string; N?: string }> | undefined, new Date());
+  const out = callJson(got.Item as Record<string, { S?: string; N?: string; BOOL?: boolean }> | undefined, new Date());
   return out === undefined ? answer(404, { error: "not found" }) : answer(200, out);
 }
 

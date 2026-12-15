@@ -49,7 +49,7 @@ export interface CallDeps {
   transcribe: (audioKey: string) => Promise<{ text: string; language: string } | undefined>;
   deleteAudio: (audioKey: string) => Promise<void>;
   /** Whether a call is filed, and whether tafs cloud was told of it. */
-  filed: (callId: string) => Promise<"no" | "filed" | "told">;
+  filed: (callId: string) => Promise<"none" | "filed" | "told">;
   /** Files a call once, by its id: true if this call filed it. A failure throws, and files nothing. */
   file: (f: Filed) => Promise<boolean>;
   /** Tells tafs cloud a call is readable (the signed call.received webhook). */
