@@ -26,6 +26,12 @@ function fake(fail?: string) {
       if (command instanceof UpdateItemCommand) {
         const pk = command.input.Key!.pk!.S!;
         const old = items.get(pk);
+        if (command.input.UpdateExpression?.includes("told")) {
+          // A mark set once, on an item that's there (attribute_exists(pk)).
+          if (!old) throw new ConditionalCheckFailedException({ message: "absent", $metadata: {} });
+          items.set(pk, { ...old, told: { BOOL: true } } as never);
+          return {};
+        }
         const n = Number(old?.n?.N ?? 0) + 1;
         const expiresAt = old?.expiresAt ?? command.input.ExpressionAttributeValues![":expires"];
         items.set(pk, { pk: { S: pk }, n: { N: String(n) }, expiresAt: expiresAt as never });
@@ -96,5 +102,44 @@ describe("dynamo store", () => {
   it("passes on a failure, so the webhook answers 500 and SNS sends it again", async () => {
     const store = dynamoStore(fake("PutItemCommand"), "t", now);
     await expect(store.file({ messageId: "m1", objectKey: "in/m1", at: now().toISOString(), purgeAt, state: "pending_scan" })).rejects.toThrow("dynamo down");
+  });
+});
+
+describe("a phone door's filed call", () => {
+  const call = { callId: "3f1c2a4e-0000-4000-8000-000000000001", door: "+5716011234", caller: "+573001234567", last4: "4567", at: "2026-11-27T18:00:00.000Z",
+    seconds: 42, heard: true, transcript: "Quiero saber qué datos tienen.", language: "es-CO", purgeAt };
+
+  it("is filed once by its id, with its words and full number, and expires with its purge", async () => {
+    const db = fake();
+    const { fileCall } = await import("../src/dynamo.js");
+    expect(await fileCall(db, "t")(call)).toBe(true);
+    expect(await fileCall(db, "t")(call)).toBe(false);
+    const item = db.items.get(`call#${call.callId}`)!;
+    expect(item.caller!.S).toBe("+573001234567");
+    expect(item.transcript!.S).toBe("Quiero saber qué datos tienen.");
+    expect((item as Record<string, { BOOL?: boolean }>).heard!.BOOL).toBe(true);
+    expect(item.expiresAt!.N).toBe(String(Math.floor(Date.parse(purgeAt) / 1000)));
+  });
+
+  it("throws, filing nothing, when DynamoDB fails", async () => {
+    const { fileCall } = await import("../src/dynamo.js");
+    await expect(fileCall(fake("PutItemCommand"), "t")(call)).rejects.toThrow("dynamo down");
+  });
+});
+
+describe("whether a filed call was told", () => {
+  const call = { callId: "3f1c2a4e-0000-4000-8000-000000000002", door: "+5716011234", caller: "+573001234567", last4: "4567", at: "2026-11-27T18:00:00.000Z",
+    seconds: 42, heard: true, transcript: "hola", purgeAt: "2026-12-27T18:00:00.000Z" };
+
+  it("is no for a call not filed, filed until it's marked told, then told; marked once", async () => {
+    const db = fake();
+    const { callFiled, fileCall, markCallTold } = await import("../src/dynamo.js");
+    expect(await callFiled(db, "t")(call.callId)).toBe("none");
+    await fileCall(db, "t")(call);
+    expect(await callFiled(db, "t")(call.callId)).toBe("filed");
+    await markCallTold(db, "t")(call.callId);
+    expect(await callFiled(db, "t")(call.callId)).toBe("told");
+    await markCallTold(db, "t")(call.callId);
+    expect((db.items.get(`call#${call.callId}`) as Record<string, unknown>).told).toEqual({ BOOL: true });
   });
 });

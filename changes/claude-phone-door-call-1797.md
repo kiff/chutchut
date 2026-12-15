@@ -1,0 +1,1 @@
+- **A phone number can be a door.** A call to it is let in or told the line is busy before anything is recorded; its voicemail is transcribed and its audio deleted, and only the transcript and the call's record reach chutchut, which tells tafs cloud the call's id (`deploy/call.sh`).

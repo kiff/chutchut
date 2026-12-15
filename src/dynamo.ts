@@ -223,3 +223,48 @@ export function dynamoSending(client: Pick<DynamoDBClient, "send">, table: strin
     },
   };
 }
+
+/**
+ * A phone door's call (call.ts), filed once by its id, with its full number (for a person's call back) and its words.
+ * It expires with its purge, 30 days on, as mail does. False when it was filed before.
+ */
+export function fileCall(client: Pick<DynamoDBClient, "send">, table: string): (f: import("./call.js").Filed) => Promise<boolean> {
+  return async (f) => {
+    const fields: Record<string, { S: string } | { N: string } | { BOOL: boolean }> = {
+      pk: { S: `call#${f.callId}` }, callId: { S: f.callId }, door: { S: f.door }, caller: { S: f.caller }, last4: { S: f.last4 },
+      at: { S: f.at }, seconds: { N: String(f.seconds) }, heard: { BOOL: f.heard }, transcript: { S: f.transcript },
+      purgeAt: { S: f.purgeAt }, expiresAt: { N: String(Math.floor(Date.parse(f.purgeAt) / 1000)) },
+    };
+    if (f.language !== undefined) fields.language = { S: f.language };
+    try {
+      await client.send(new PutItemCommand({ TableName: table, Item: fields, ConditionExpression: "attribute_not_exists(pk)" }));
+      return true;
+    } catch (err) {
+      if (err instanceof ConditionalCheckFailedException) return false;
+      throw err;
+    }
+  };
+}
+
+/** Whether a call is filed, and whether tafs cloud was told of it (its `told` mark). */
+export function callFiled(client: Pick<DynamoDBClient, "send">, table: string): (callId: string) => Promise<"none" | "filed" | "told"> {
+  return async (callId) => {
+    const got = await client.send(new GetItemCommand({ TableName: table, Key: { pk: { S: `call#${callId}` } }, ConsistentRead: true, ProjectionExpression: "pk, told" }));
+    if (!got.Item) return "none";
+    return got.Item.told?.BOOL === true ? "told" : "filed";
+  };
+}
+
+/** Marks a filed call told: once, on a call that's there. */
+export function markCallTold(client: Pick<DynamoDBClient, "send">, table: string): (callId: string) => Promise<void> {
+  return async (callId) => {
+    try {
+      await client.send(new UpdateItemCommand({
+        TableName: table, Key: { pk: { S: `call#${callId}` } }, UpdateExpression: "SET told = :told",
+        ConditionExpression: "attribute_exists(pk)", ExpressionAttributeValues: { ":told": { BOOL: true } },
+      }));
+    } catch (err) {
+      if (!(err instanceof ConditionalCheckFailedException)) throw err;
+    }
+  };
+}
