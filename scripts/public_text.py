@@ -18,12 +18,12 @@ import re
 import subprocess
 import sys
 
-# The one list every public repo shares (sorted; sha256sum of it, one a line, starts 9d1998ed546a9365).
+# The one list every public repo shares (sorted; sha256sum of it, one a line, starts 0a2516b678766769).
 NAMES = set("""
 018a7f9527b114ab 0344d07edb285217 20cca48ece26c362 21f4f8f2bc86bc89 2ad06b22b301f873 3726111e555e250c
 3c00d0a9d4c2eb08 3c32e58c6fc3cf62 4a25962615e31ac6 50077b782480811e 53dd1be914bd441c 6ce2da740ecd217f
 94c6cdf43ac3f929 a74b534355e685fc ab63a9b276c86bec afb42e3f1a4bce7e b19bcb7210dc28b5 bd184cdc7aea9ef8
-be896ac583d76627 cb722454717333e5 d184eb5cf606a3eb d1cac6ef5a9ddbd1 d419916f176e52d3 ea0edce134693c74
+be896ac583d76627 cb722454717333e5 cc08ee574c0c12ff d184eb5cf606a3eb d1cac6ef5a9ddbd1 d419916f176e52d3 ea0edce134693c74
 f5068c4b858ead38 f66e74c6b8883a1f f7e70b38b6f58885 fd4341df4c430ac6 fe9c6bd7a66301f4
 """.split())
 MONTH = r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*"

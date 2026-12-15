@@ -99,10 +99,10 @@ class PublicText(unittest.TestCase):
         # Plain words stay, and so does a word that only shares a part with a name.
         for line in ["the desktop PC app", "a desktop-app layout", "a pc-like screen", "tafs cloud answers"]:
             self.assertIsNone(public_text.named(line, in_text=True), line)
-        self.assertEqual(len(public_text.NAMES), 29)
+        self.assertEqual(len(public_text.NAMES), 30)
         # The same list as every public repo's: sha256sum of it sorted, one a line, starts with the shared digest.
         listed = "".join(f"{n}\n" for n in sorted(public_text.NAMES)).encode()
-        self.assertTrue(hashlib.sha256(listed).hexdigest().startswith("9d1998ed546a9365"))
+        self.assertTrue(hashlib.sha256(listed).hexdigest().startswith("0a2516b678766769"))
 
     def test_a_bare_planning_item_is_found_in_a_pull_requests_text(self):
         """A planning item by its bare number fails a pull request's text; a longer word that ends in "work" doesn't."""
