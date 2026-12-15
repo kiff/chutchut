@@ -223,3 +223,25 @@ export function dynamoSending(client: Pick<DynamoDBClient, "send">, table: strin
     },
   };
 }
+
+/**
+ * A phone door's call (call.ts), filed once by its id, with its full number (for a person's call back) and its words.
+ * It expires with its purge, 30 days on, as mail does. False when it was filed before.
+ */
+export function fileCall(client: Pick<DynamoDBClient, "send">, table: string): (f: import("./call.js").Filed) => Promise<boolean> {
+  return async (f) => {
+    const fields: Record<string, { S: string } | { N: string }> = {
+      pk: { S: `call#${f.callId}` }, callId: { S: f.callId }, door: { S: f.door }, caller: { S: f.caller }, last4: { S: f.last4 },
+      at: { S: f.at }, seconds: { N: String(f.seconds) }, heard: { S: f.heard ? "yes" : "no" }, transcript: { S: f.transcript },
+      purgeAt: { S: f.purgeAt }, expiresAt: { N: String(Math.floor(Date.parse(f.purgeAt) / 1000)) },
+    };
+    if (f.language !== undefined) fields.language = { S: f.language };
+    try {
+      await client.send(new PutItemCommand({ TableName: table, Item: fields, ConditionExpression: "attribute_not_exists(pk)" }));
+      return true;
+    } catch (err) {
+      if (err instanceof ConditionalCheckFailedException) return false;
+      throw err;
+    }
+  };
+}
