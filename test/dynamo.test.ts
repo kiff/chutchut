@@ -26,6 +26,12 @@ function fake(fail?: string) {
       if (command instanceof UpdateItemCommand) {
         const pk = command.input.Key!.pk!.S!;
         const old = items.get(pk);
+        if (command.input.UpdateExpression?.includes("notified")) {
+          // A mark set once, on an item that's there (attribute_exists(pk)).
+          if (!old) throw new ConditionalCheckFailedException({ message: "absent", $metadata: {} });
+          items.set(pk, { ...old, notified: { S: "yes" } });
+          return {};
+        }
         const n = Number(old?.n?.N ?? 0) + 1;
         const expiresAt = old?.expiresAt ?? command.input.ExpressionAttributeValues![":expires"];
         items.set(pk, { pk: { S: pk }, n: { N: String(n) }, expiresAt: expiresAt as never });
@@ -118,5 +124,22 @@ describe("a phone door's filed call", () => {
   it("throws, filing nothing, when DynamoDB fails", async () => {
     const { fileCall } = await import("../src/dynamo.js");
     await expect(fileCall(fake("PutItemCommand"), "t")(call)).rejects.toThrow("dynamo down");
+  });
+});
+
+describe("whether a filed call was told", () => {
+  const call = { callId: "3f1c2a4e-0000-4000-8000-000000000002", door: "+5716011234", caller: "+573001234567", last4: "4567", at: "2026-11-27T18:00:00.000Z",
+    seconds: 42, heard: true, transcript: "hola", purgeAt: "2026-12-27T18:00:00.000Z" };
+
+  it("is no for a call not filed, filed until it's marked told, then told; marked once", async () => {
+    const db = fake();
+    const { callFiled, fileCall, markCallTold } = await import("../src/dynamo.js");
+    expect(await callFiled(db, "t")(call.callId)).toBe("no");
+    await fileCall(db, "t")(call);
+    expect(await callFiled(db, "t")(call.callId)).toBe("filed");
+    await markCallTold(db, "t")(call.callId);
+    expect(await callFiled(db, "t")(call.callId)).toBe("told");
+    await markCallTold(db, "t")(call.callId);
+    expect(db.items.get(`call#${call.callId}`)!.notified).toEqual({ S: "yes" });
   });
 });

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 const INSTANCE = "arn:aws:connect:us-east-1:000000000000:instance/3f1c2a4e-0000-4000-8000-000000000001";
 const env = {
   ...process.env, CHUTCHUT_CALL_BUCKET: "chutchut-calls-test", CHUTCHUT_CONNECT_INSTANCE: INSTANCE,
-  CHUTCHUT_WEBHOOK_SECRET_PARAM: "/chutchut/webhook-secret",
+  CHUTCHUT_WEBHOOK_SECRET_PARAM: "/chutchut/webhook-secret", CHUTCHUT_CALLER_KEY_PARAM: "/chutchut/caller-key",
 };
 const policies = JSON.parse(execFileSync("bash", ["deploy/call.sh", "policies"], { env }).toString());
 type Policy = { Statement: { Sid?: string; Effect: string; Action: string | string[]; Resource: string | string[] }[] };
@@ -34,7 +34,9 @@ describe("the phone door's deploy", () => {
     expect(actions(policies.call)).toEqual([
       `connect:DescribeContact ${INSTANCE}/contact/*`,
       "connect:ListPhoneNumbersV2 *",
+      `dynamodb:GetItem ${table}`,
       `dynamodb:PutItem ${table}`,
+      `dynamodb:UpdateItem ${table}`,
       "s3:DeleteObject arn:aws:s3:::chutchut-calls-test/calls/*",
       "s3:DeleteObject arn:aws:s3:::chutchut-calls-test/transcripts/*",
       "s3:GetObject arn:aws:s3:::chutchut-calls-test/calls/*",
@@ -48,9 +50,10 @@ describe("the phone door's deploy", () => {
     ].sort());
   });
 
-  it("lets the gate only count calls in the table and read which numbers are doors", () => {
+  it("lets the gate only count calls in the table, read which numbers are doors, and read the key callers are counted with", () => {
     expect(actions(policies.gate)).toEqual([
-      "connect:ListPhoneNumbersV2 *", `dynamodb:UpdateItem ${table}`, ...logs("gate"),
+      "connect:ListPhoneNumbersV2 *", `dynamodb:UpdateItem ${table}`,
+      "ssm:GetParameter arn:aws:ssm:eu-west-1:000000000000:parameter/chutchut/caller-key", ...logs("gate"),
     ].sort());
   });
 
@@ -73,23 +76,41 @@ describe("the phone door's deploy", () => {
     expect(policies.storage).toEqual({ StorageType: "S3", S3Config: { BucketName: "chutchut-calls-test", BucketPrefix: "calls" } });
   });
 
-  it("refuses settings that aren't an instance, tafs's call webhook or an SSM name, before calling AWS", () => {
-    const run = (over: Record<string, string>) => spawnSync("bash", ["deploy/call.sh", "up"], { env: {
-      PATH: "/usr/bin:/bin", CHUTCHUT_CALL_BUCKET: "b", CHUTCHUT_CONNECT_INSTANCE: INSTANCE,
-      CHUTCHUT_TAFS_CALL_WEBHOOK: "https://tafs.example.test/v1/doors/call", CHUTCHUT_WEBHOOK_SECRET_PARAM: "/c/s", ...over,
-    } }).status;
-    expect(run({ CHUTCHUT_CONNECT_INSTANCE: "kiff-support-desk" })).toBe(2);
-    expect(run({ CHUTCHUT_TAFS_CALL_WEBHOOK: "https://tafs.example.test/v1/doors/email" })).toBe(2);
-    expect(run({ CHUTCHUT_TAFS_CALL_WEBHOOK: "http://tafs.example.test/v1/doors/call" })).toBe(2);
-    expect(run({ CHUTCHUT_WEBHOOK_SECRET_PARAM: "c/s" })).toBe(2);
-    expect(run({ CHUTCHUT_CALL_BUCKET: "" })).toBe(2);
+  // `check` runs every check `up` runs before it calls AWS, and stops there: the baseline passes, so each refusal below
+  // is that setting's own.
+  const check = (over: Record<string, string>) => spawnSync("bash", ["deploy/call.sh", "check"], { env: {
+    PATH: "/usr/bin:/bin", CHUTCHUT_CALL_BUCKET: "chutchut-calls-test", CHUTCHUT_CONNECT_INSTANCE: INSTANCE,
+    CHUTCHUT_TAFS_CALL_WEBHOOK: "https://tafs.example.test/v1/doors/call", CHUTCHUT_WEBHOOK_SECRET_PARAM: "/c/s", CHUTCHUT_CALLER_KEY_PARAM: "/c/k", ...over,
+  } });
+
+  it("passes its checks with every setting right, and calls no AWS for it", () => {
+    const r = check({});
+    expect(r.stderr.toString()).toBe("");
+    expect(r.status).toBe(0);
   });
 
-  it("refuses an instance outside the region it deploys to", () => {
-    const status = spawnSync("bash", ["deploy/call.sh", "up"], { env: {
-      PATH: "/usr/bin:/bin", CHUTCHUT_CALL_BUCKET: "b", CHUTCHUT_CONNECT_INSTANCE: INSTANCE.replace("us-east-1", "eu-west-2"),
-      CHUTCHUT_TAFS_CALL_WEBHOOK: "https://tafs.example.test/v1/doors/call", CHUTCHUT_WEBHOOK_SECRET_PARAM: "/c/s",
-    } }).status;
-    expect(status).toBe(2);
+  it("refuses each setting that isn't an instance in its region, tafs's call webhook, an SSM name, a bucket or a name", () => {
+    for (const [name, bad] of [
+      ["CHUTCHUT_CONNECT_INSTANCE", "kiff-support-desk"],
+      ["CHUTCHUT_CONNECT_INSTANCE", INSTANCE.replace("us-east-1", "eu-west-2")],
+      ["CHUTCHUT_TAFS_CALL_WEBHOOK", "https://tafs.example.test/v1/doors/email"],
+      ["CHUTCHUT_TAFS_CALL_WEBHOOK", "http://tafs.example.test/v1/doors/call"],
+      ["CHUTCHUT_WEBHOOK_SECRET_PARAM", "c/s"],
+      ["CHUTCHUT_CALLER_KEY_PARAM", ""],
+      ["CHUTCHUT_CALLER_KEY_PARAM", "c/k"],
+      ["CHUTCHUT_CALL_BUCKET", ""],
+      ["CHUTCHUT_CALL_BUCKET", "B"],
+      ["CHUTCHUT_NAME", "chut chut"],
+      ["CHUTCHUT_CALLS_PER_DAY", "lots"],
+    ] as const) {
+      expect(check({ [name]: bad }).status, `${name}=${bad}`).toBe(2);
+    }
+  });
+
+  it("passes the deployment's name to the functions, so the transcription job is named as its role allows", () => {
+    const named = JSON.parse(execFileSync("bash", ["deploy/call.sh", "policies"], { env: { ...env, CHUTCHUT_NAME: "kiff-desk" } }).toString());
+    const job = named.call.Statement.find((x: { Sid: string }) => x.Sid === "Transcribe");
+    expect(job.Resource).toBe("arn:aws:transcribe:us-east-1:000000000000:transcription-job/kiff-desk-call-*");
+    expect(named.environment.Variables.CHUTCHUT_NAME).toBe("kiff-desk");
   });
 });

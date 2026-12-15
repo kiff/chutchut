@@ -1,6 +1,6 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { type CallDeps, type Filed, type GateDeps, gate, signedCall, voicemail } from "../src/call.js";
+import { type CallDeps, type Filed, type GateDeps, gate, signedCall, transcriptionJob, voicemail } from "../src/call.js";
 
 const DOOR = "+5716011234";
 const CALLER = "+573001234567";
@@ -11,16 +11,19 @@ function deps(over: Partial<CallDeps> = {}) {
   const filed: Filed[] = [];
   const told: string[] = [];
   const deleted: string[] = [];
+  const marks = new Map<string, "filed" | "told">();
   const d: CallDeps = {
     doors: async () => new Set([DOOR]),
     transcribe: async () => ({ text: "Quiero saber qué datos tienen de mí.", language: "es-CO" }),
     deleteAudio: async (k) => { deleted.push(k); },
-    file: async (f) => { filed.push(f); return true; },
+    filed: async (id) => marks.get(id) ?? "no",
+    file: async (f) => { if (marks.has(f.callId)) return false; filed.push(f); marks.set(f.callId, "filed"); return true; },
     notify: async (id) => { told.push(id); },
+    markTold: async (id) => { marks.set(id, "told"); },
     now: () => NOW,
     ...over,
   };
-  return { d, filed, told, deleted };
+  return { d, filed, told, deleted, marks };
 }
 const vm = (over: object = {}) => ({ contactId: "3f1c2a4e-0000-4000-8000-000000000001", door: DOOR, caller: CALLER, audioKey: "voicemail/3f1c2a4e.wav", seconds: 42, ...over });
 
@@ -56,10 +59,29 @@ describe("a call's voicemail", () => {
     expect(t.told).toEqual([]);
   });
 
-  it("tells tafs once: a retry of a call already filed tells nothing more", async () => {
-    const t = deps({ file: async () => false });
+  it("tells tafs once: a retry of a call already told transcribes and tells nothing more", async () => {
+    let heard = 0;
+    const t = deps({ transcribe: async () => { heard += 1; return { text: "hola", language: "es-US" }; } });
+    expect(await voicemail(vm(), t.d)).toBe("told");
     expect(await voicemail(vm(), t.d)).toBe("filed before");
-    expect(t.told).toEqual([]);
+    expect(t.told).toEqual([vm().contactId]);
+    expect(heard).toBe(1);
+  });
+
+  it("tells tafs on the retry when telling failed after filing, without transcribing again", async () => {
+    let fails = 1;
+    let heard = 0;
+    const t = deps({
+      transcribe: async () => { heard += 1; return { text: "hola", language: "es-US" }; },
+      notify: async (id) => { if (fails-- > 0) throw new Error("tafs cloud answered 503"); t.told.push(id); },
+    });
+    await expect(voicemail(vm(), t.d)).rejects.toThrow("503");
+    expect(t.marks.get(vm().contactId)).toBe("filed");
+    expect(await voicemail(vm(), t.d)).toBe("told");
+    expect(t.told).toEqual([vm().contactId]);
+    expect(t.filed).toHaveLength(1);
+    expect(heard).toBe(1);
+    expect(t.marks.get(vm().contactId)).toBe("told");
   });
 });
 
@@ -69,6 +91,7 @@ function gates(over: Partial<GateDeps> = {}) {
     doors: async () => new Set([DOOR]),
     limits: { perDoor: 3, perCaller: 2, perDay: 10 },
     bump: async (k) => { counts.set(k, (counts.get(k) ?? 0) + 1); return counts.get(k)!; },
+    callerKey: "a key only chutchut holds",
     now: () => NOW,
     ...over,
   };
@@ -91,19 +114,30 @@ describe("the gate, before anything is recorded", () => {
     expect(await gate(DOOR, CALLER, t.d)).toBe("open");
     expect(await gate(DOOR, CALLER, t.d)).toBe("open");
     expect(await gate(DOOR, CALLER, t.d)).toBe("busy");
-    // Another caller still gets in until the door's own limit.
-    expect(await gate(DOOR, "+593991234567", t.d)).toBe("busy");
+    // One caller past their own limit doesn't spend the door's: another still gets in, until the door's own limit.
+    expect(await gate(DOOR, "+593991234567", t.d)).toBe("open");
+    expect(await gate(DOOR, "+593991234568", t.d)).toBe("busy");
     expect(t.counts.get("2026-12-16:call:door:+5716011234")).toBe(4);
-    expect(t.counts.get("2026-12-16:call")).toBe(2);
+    expect(t.counts.get("2026-12-16:call")).toBe(3);
     const all = gates({ limits: { perDoor: 50, perCaller: 50, perDay: 1 } });
     expect(await gate(DOOR, CALLER, all.d)).toBe("open");
     expect(await gate(DOOR, "+593991234567", all.d)).toBe("busy");
   });
 
-  it("counts a caller by a hash of their number, so no counter keeps it", async () => {
+  it("counts a caller by a keyed hash of their number, so no counter keeps it and none can be worked back without the key", async () => {
     const t = gates();
     await gate(DOOR, CALLER, t.d);
-    expect([...t.counts.keys()].join(" ")).not.toMatch(/573001234567|4567/);
+    const keys = [...t.counts.keys()];
+    expect(keys.join(" ")).not.toMatch(/573001234567|4567/);
+    expect(keys.join(" ")).not.toContain(createHash("sha256").update(CALLER).digest("hex").slice(0, 16));
+    const other = gates({ callerKey: "another key" });
+    await gate(DOOR, CALLER, other.d);
+    const callerOf = (m: Map<string, number>) => [...m.keys()].find((k) => k.includes(":caller:"));
+    expect(callerOf(other.counts)).not.toBe(callerOf(t.counts));
+  });
+
+  it("refuses to count with no key, rather than with a guessable hash", async () => {
+    await expect(gate(DOOR, CALLER, gates({ callerKey: "" }).d)).rejects.toThrow();
   });
 
   it("counts every withheld caller as one, so withholding gets no more calls in", async () => {
@@ -111,6 +145,13 @@ describe("the gate, before anything is recorded", () => {
     expect(await gate(DOOR, "unknown", t.d)).toBe("open");
     expect(await gate(DOOR, "unknown", t.d)).toBe("open");
     expect(await gate(DOOR, "unknown", t.d)).toBe("busy");
+  });
+});
+
+describe("the transcription job", () => {
+  it("is named with the deployment's prefix, as its role allows", () => {
+    expect(transcriptionJob("chutchut", "3f1c2a4e")).toBe("chutchut-call-3f1c2a4e");
+    expect(transcriptionJob("kiff-desk", "3f1c2a4e")).toBe("kiff-desk-call-3f1c2a4e");
   });
 });
 
