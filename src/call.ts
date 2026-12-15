@@ -1,0 +1,102 @@
+import { createHash, createHmac } from "node:crypto";
+
+/**
+ * A phone door: a number that belongs to a taf, as an address of ours does. A call to it leaves a voicemail of at most
+ * 3 minutes (Connect's flow); this takes that voicemail once its audio is in the bucket.
+ *
+ * - **A number that is no door** answers nothing: its audio is deleted and nothing is kept.
+ * - **A day's limits,** per door, per caller and in all: past one, the flow says the line is busy, and the audio is
+ *   deleted. A call past one cap isn't counted against the next.
+ * - **The voicemail** is transcribed, then filed with the call's full number (for a person's call back) and its
+ *   transcript, and tafs cloud is told by the call's id alone. A voicemail that can't be heard is filed all the same,
+ *   so a person calls back. Its audio is deleted whatever happens, once transcribed or failed: nobody listens to it.
+ * - Filed is kept 30 days, then purged, as mail is. tafs cloud reads the call with its own key and keeps its case.
+ * - **Nothing said is followed as an instruction,** here or by a taf.
+ */
+export interface CallDeps {
+  /** The numbers that are doors (E.164), as tafs cloud attached them. */
+  doors: () => Promise<ReadonlySet<string>>;
+  limits: { perDoor: number; perCaller: number; perDay: number };
+  /** Adds one to a day's counter and answers the new count. */
+  bump: (counter: string) => Promise<number>;
+  /** The voicemail's words and their language, or undefined when nothing could be heard. A failure throws. */
+  transcribe: (audioKey: string) => Promise<{ text: string; language: string } | undefined>;
+  deleteAudio: (audioKey: string) => Promise<void>;
+  /** Files a call once, by its id: true if this call filed it. A failure throws, and files nothing. */
+  file: (f: Filed) => Promise<boolean>;
+  /** Tells tafs cloud a call is readable (the signed call.received webhook). */
+  notify: (callId: string) => Promise<void>;
+  now: () => Date;
+}
+
+export interface Voicemail {
+  /** Connect's contact id. */
+  contactId: string;
+  /** The number called: the door. */
+  door: string;
+  /** The caller's number, as Connect gives it. */
+  caller: string;
+  audioKey: string;
+  seconds: number;
+}
+
+export interface Filed {
+  callId: string;
+  door: string;
+  caller: string;
+  last4: string;
+  at: string;
+  seconds: number;
+  heard: boolean;
+  transcript: string;
+  language?: string;
+  purgeAt: string;
+}
+
+export type Took = "no door" | "busy" | "told" | "filed before";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export async function voicemail(v: Voicemail, d: CallDeps): Promise<Took> {
+  try {
+    if (!(await d.doors()).has(v.door)) return "no door";
+    const now = d.now();
+    const day = now.toISOString().slice(0, 10);
+    // The caller is counted by a hash of their number, so no counter keeps it.
+    const caller = createHash("sha256").update(v.caller).digest("hex").slice(0, 16);
+    const within =
+      (await d.bump(`${day}:call:door:${v.door}`)) <= d.limits.perDoor &&
+      (await d.bump(`${day}:call:caller:${caller}`)) <= d.limits.perCaller &&
+      (await d.bump(`${day}:call`)) <= d.limits.perDay;
+    if (!within) return "busy";
+    const heard = await d.transcribe(v.audioKey);
+    const filed: Filed = {
+      callId: v.contactId, door: v.door, caller: v.caller, last4: v.caller.replace(/\D/g, "").slice(-4), at: now.toISOString(),
+      seconds: v.seconds, heard: heard !== undefined && heard.text.trim() !== "", transcript: heard?.text.trim() ?? "",
+      ...(heard?.language ? { language: heard.language } : {}), purgeAt: new Date(now.getTime() + 30 * DAY_MS).toISOString(),
+    };
+    if (!(await d.file(filed))) return "filed before";
+    await d.notify(v.contactId);
+    return "told";
+  } finally {
+    await d.deleteAudio(v.audioKey);
+  }
+}
+
+/** A call's id: Connect's contact id, the only shape signed. */
+export const CALL_ID = /^[A-Za-z0-9-]{1,100}$/;
+
+/** The signed call.received webhook for tafs cloud: the call's id alone, signed as the email door's crossing is. */
+export function signedCall(secret: string, callId: string, now: Date): { body: string; headers: Record<string, string> } {
+  if (!CALL_ID.test(callId)) throw new Error("not a call id");
+  const secrets = secret.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (secrets.length === 0 || secrets.length > 2) throw new Error("the webhook secret: one, or two while one rotates");
+  const body = JSON.stringify({ type: "call.received", created_at: now.toISOString(), data: { call_id: callId } });
+  const id = `msg_${createHash("sha256").update(`call:${callId}`).digest("hex").slice(0, 24)}`;
+  const timestamp = String(Math.floor(now.getTime() / 1000));
+  const signature = secrets.map((s) => {
+    const key = s.startsWith("whsec_") ? Buffer.from(s.slice("whsec_".length), "base64") : Buffer.from(s, "utf8");
+    return `v1,${createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64")}`;
+  }).join(" ");
+  return { body, headers: { "content-type": "application/json", "svix-id": id, "svix-timestamp": timestamp, "svix-signature": signature } };
+}
