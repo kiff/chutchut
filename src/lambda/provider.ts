@@ -5,12 +5,13 @@ import { mimeOf } from "../mime.js";
 import { sendReply, sentHeaders, type Reply } from "../send.js";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { config } from "../config.js";
-import { authorized, MESSAGE_ID, readable, receivedJson } from "../provider.js";
+import { CALL_ID } from "../call.js";
+import { authorized, callJson, MESSAGE_ID, readable, receivedJson } from "../provider.js";
 import type { Auth } from "../ses.js";
 import { secret } from "./secrets.js";
 
-// tafs cloud's read of one message (GET /emails/receiving/{id}) and its replies (POST /emails), behind a function URL
-// and the read key.
+// tafs cloud's read of one message (GET /emails/receiving/{id}), of one call (GET /calls/{id}), and its replies
+// (POST /emails), behind a function URL and the read key.
 const c = config(process.env);
 const db = new DynamoDBClient({ region: c.region });
 const s3 = new S3Client({ region: c.region });
@@ -28,6 +29,8 @@ export async function handler(event: UrlEvent) {
   if (c.mode !== "tafs" || c.readKeyParam === undefined) return answer(404, { error: "not found" });
   if (!authorized(event.headers?.authorization, await secret(c.region, c.readKeyParam))) return answer(401, { error: "unauthorized" });
   if (event.rawPath === "/emails" && event.requestContext?.http?.method === "POST") return send(event);
+  const call = /^\/calls\/([^/]+)$/.exec(event.rawPath ?? "");
+  if (call !== null && event.requestContext?.http?.method === "GET") return readCall(call[1]!);
   const m = /^\/emails\/receiving\/([^/]+)$/.exec(event.rawPath ?? "");
   if (event.requestContext?.http?.method !== "GET" || m === null) return answer(404, { error: "not found" });
   const id = m[1]!;
@@ -50,6 +53,19 @@ export async function handler(event: UrlEvent) {
     ...(i.from?.S !== undefined ? { from: i.from.S } : {}), ...(i.recipient?.S !== undefined ? { recipient: i.recipient.S } : {}),
   };
   return answer(200, await receivedJson(id, raw, filed));
+}
+
+async function readCall(id: string) {
+  if (!CALL_ID.test(id)) return answer(400, { error: "not a call id" });
+  // The caller's full number isn't read: only what tafs cloud is given. Every name goes through a #name, since several
+  // (`at`, `language`) are DynamoDB reserved words.
+  const fields = ["pk", "callId", "door", "last4", "at", "seconds", "heard", "transcript", "language", "purgeAt"];
+  const got = await db.send(new GetItemCommand({
+    TableName: c.table, Key: { pk: { S: `call#${id}` } }, ConsistentRead: true,
+    ProjectionExpression: fields.map((f) => `#${f}`).join(", "), ExpressionAttributeNames: Object.fromEntries(fields.map((f) => [`#${f}`, f])),
+  }));
+  const out = callJson(got.Item as Record<string, { S?: string; N?: string }> | undefined, new Date());
+  return out === undefined ? answer(404, { error: "not found" }) : answer(200, out);
 }
 
 // tafs's send(): its body as it posts it, the idempotency key in its header.

@@ -28,7 +28,7 @@ A number on an Amazon Connect instance (us-east-1) is a door too, with the mail 
 
 - **Before anything is recorded,** the instance's flow asks the gate: a number that is no door answers nothing, and past a day's limits (per door, per caller and in all) the flow says the line is busy and takes no message. A caller is counted by a hash of their number.
 - **A voicemail** of at most 3 minutes is the flow's own recording. It's transcribed (Amazon Transcribe, us-east-1), then its audio is deleted, whatever happens. The bucket deletes anything left after a day.
-- **Only the transcript and the call's record cross** to chutchut's home region (eu-west-1), filed once by the call's id, and tafs cloud is told by the call's id alone, signed as the mail door's webhook is.
+- **Only the transcript and the call's record cross** to chutchut's home region (eu-west-1), filed once by the call's id, and tafs cloud is told by the call's id alone, signed as the mail door's webhook is. tafs cloud reads it (`GET /calls/{id}`, with the read key) with the caller's last 4 digits only: the full number stays in chutchut, for a person's call back.
 
 ## Running it
 
