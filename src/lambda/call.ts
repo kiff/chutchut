@@ -2,7 +2,7 @@ import { ConnectClient, DescribeContactCommand } from "@aws-sdk/client-connect";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DeleteObjectCommand, GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { DeleteTranscriptionJobCommand, GetTranscriptionJobCommand, StartTranscriptionJobCommand, TranscribeClient } from "@aws-sdk/client-transcribe";
-import { signedCall, transcriptionJob, voicemail } from "../call.js";
+import { callerWords, signedCall, transcriptionJob, voicemail } from "../call.js";
 import { callConfig } from "../config.js";
 import { callFiled, fileCall, markCallTold } from "../dynamo.js";
 import { contactOf, voicemailOf } from "../recording.js";
@@ -26,6 +26,8 @@ async function words(key: string, contactId: string): Promise<{ text: string; la
   await transcribe.send(new StartTranscriptionJobCommand({
     TranscriptionJobName: job, Media: { MediaFileUri: `s3://${c.bucket}/${key}` }, IdentifyLanguage: true, LanguageOptions: ["es-US", "es-ES", "en-US"],
     OutputBucketName: c.bucket, OutputKey: `transcripts/${contactId}.json`,
+    // The caller's channel apart from the flow's prompts (callerWords).
+    Settings: { ChannelIdentification: true },
   }));
   try {
     for (let i = 0; i < 60; i += 1) {
@@ -33,8 +35,7 @@ async function words(key: string, contactId: string): Promise<{ text: string; la
       if (got?.TranscriptionJobStatus === "FAILED") return undefined;
       if (got?.TranscriptionJobStatus === "COMPLETED") {
         const out = await s3.send(new GetObjectCommand({ Bucket: c.bucket, Key: `transcripts/${contactId}.json` }));
-        const json = JSON.parse(await out.Body!.transformToString()) as { results?: { transcripts?: Array<{ transcript?: string }> } };
-        return { text: json.results?.transcripts?.[0]?.transcript ?? "", language: got.LanguageCode ?? "" };
+        return { text: callerWords(JSON.parse(await out.Body!.transformToString())), language: got.LanguageCode ?? "" };
       }
       await new Promise((r) => setTimeout(r, 5_000));
     }
