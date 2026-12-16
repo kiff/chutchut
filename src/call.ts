@@ -115,7 +115,6 @@ export async function voicemail(v: Voicemail, d: CallDeps): Promise<Took> {
   }
 }
 
-/** The Transcribe job for a call, named with the deployment's prefix, as its role allows (`<name>-call-*`). */
 /**
  * The caller's words in Transcribe's answer for a voicemail, transcribed with channel identification. Connect's flow
  * recording keeps the flow's own prompts on the left channel (ch_0) and the caller on the right (ch_1), so only ch_1's
@@ -136,6 +135,7 @@ export function callerWords(answer: unknown): string {
   return out.trim();
 }
 
+/** The Transcribe job for a call, named with the deployment's prefix, as its role allows (`<name>-call-*`). */
 export function transcriptionJob(name: string, contactId: string): string {
   return `${name}-call-${contactId}`;
 }
