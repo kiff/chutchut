@@ -1,0 +1,1 @@
+A phone door can have its own greeting and busy line: tafs cloud sets them for the door's taf, and the flow says them in place of the instance's own (the greeting before the tone, the busy line on a day past the door's limits).

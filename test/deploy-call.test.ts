@@ -50,11 +50,19 @@ describe("the phone door's deploy", () => {
     ].sort());
   });
 
-  it("lets the gate only count calls in the table, read which numbers are doors, and read the key callers are counted with", () => {
+  it("lets the gate only count calls in the table, read which numbers are doors, a door's greeting, and the key callers are counted with", () => {
     expect(actions(policies.gate)).toEqual([
-      "connect:ListPhoneNumbersV2 *", `dynamodb:UpdateItem ${table}`,
+      "connect:ListPhoneNumbersV2 *", `dynamodb:GetItem ${table}`, `dynamodb:UpdateItem ${table}`,
       "ssm:GetParameter arn:aws:ssm:eu-west-1:000000000000:parameter/chutchut/caller-key", ...logs("gate"),
     ].sort());
+  });
+
+  it("lets the gate read only greetings from the table: never a filed call, with its caller's full number", () => {
+    const read = (policies.gate as Policy).Statement.filter((s) => ([] as string[]).concat(s.Action).includes("dynamodb:GetItem"));
+    expect(read).toEqual([expect.objectContaining({
+      Sid: "Greeting", Action: "dynamodb:GetItem", Resource: table,
+      Condition: { "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["greeting#*"] } },
+    })]);
   });
 
   it("names * only for listing the instance's numbers, which IAM can't scope to a resource", () => {

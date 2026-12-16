@@ -31,13 +31,15 @@
 # The functions (built by `npm run build`, Node 22 on arm64, logs kept 30 days), each with a role that may do only what
 # it does:
 #   - the gate, which the instance's flow invokes before recording: counts the call in the table, reads which numbers
-#     are doors; at most a few seconds;
+#     are doors, and a door's own greeting (only `greeting#` items: never a filed call); at most a few seconds;
 #   - the call function: reads the contact, has the recording transcribed (Transcribe writes under transcripts/), files
 #     the call, reads the webhook's secret, and deletes the recording and its transcript; up to 10 minutes, since
 #     transcribing waits up to 5.
 #
 # The flow itself (the greeting, the gate, the recording of at most 3 minutes, the busy line) is the instance's, made in
-# Connect; this script doesn't publish it. The instance must record to nothing else: every recording it makes lands in
+# Connect; this script doesn't publish it. With an open line the gate may hand it a door's own greeting
+# (`$.External.greeting`, and `$.External.language` for its Set voice), and with a busy one the door's own busy line
+# (`$.External.busy`): the flow says those, else its own. The instance must record to nothing else: every recording it makes lands in
 # this bucket, is deleted within a day, and a recording of a call to a door is filed. So `up` refuses an instance that
 # already records to another bucket.
 set -euo pipefail
@@ -100,6 +102,8 @@ function_policy() { # account function
   local numbers='{"Sid":"Doors","Effect":"Allow","Action":"connect:ListPhoneNumbersV2","Resource":"*"}'
   case "$2" in
     gate) own="{\"Sid\":\"Count\",\"Effect\":\"Allow\",\"Action\":\"dynamodb:UpdateItem\",\"Resource\":\"$table\"},
+ {\"Sid\":\"Greeting\",\"Effect\":\"Allow\",\"Action\":\"dynamodb:GetItem\",\"Resource\":\"$table\",
+  \"Condition\":{\"ForAllValues:StringLike\":{\"dynamodb:LeadingKeys\":[\"greeting#*\"]}}},
  $numbers,
  {\"Sid\":\"CallerKey\",\"Effect\":\"Allow\",\"Action\":\"ssm:GetParameter\",\"Resource\":\"arn:aws:ssm:$HOME_REGION:$1:parameter$CALLER_KEY_PARAM\"}" ;;
     call) own="{\"Sid\":\"File\",\"Effect\":\"Allow\",\"Action\":[\"dynamodb:GetItem\",\"dynamodb:PutItem\",\"dynamodb:UpdateItem\"],\"Resource\":\"$table\"},

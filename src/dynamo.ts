@@ -268,3 +268,34 @@ export function markCallTold(client: Pick<DynamoDBClient, "send">, table: string
     }
   };
 }
+
+/**
+ * A phone door's own greeting (greeting.ts), kept under `greeting#<number>`: set and cleared by tafs cloud's provider
+ * route with UpdateItem alone, as that function's role allows, and read by the gate, whose role reads nothing else.
+ */
+export function greetings(client: Pick<DynamoDBClient, "send">, table: string) {
+  const key = (number: string) => ({ pk: { S: `greeting#${number}` } });
+  return {
+    async set(number: string, g: import("./greeting.js").Greeting): Promise<void> {
+      await client.send(new UpdateItemCommand({
+        TableName: table, Key: key(number), UpdateExpression: "SET #t = :t, #b = :b, #l = :l",
+        ExpressionAttributeNames: { "#t": "text", "#b": "busy", "#l": "language" },
+        ExpressionAttributeValues: { ":t": { S: g.text }, ":b": { S: g.busy }, ":l": { S: g.language } },
+      }));
+    },
+    async clear(number: string): Promise<void> {
+      await client.send(new UpdateItemCommand({
+        TableName: table, Key: key(number), UpdateExpression: "REMOVE #t, #b, #l", ExpressionAttributeNames: { "#t": "text", "#b": "busy", "#l": "language" },
+      }));
+    },
+    async get(number: string): Promise<import("./greeting.js").Greeting | undefined> {
+      const got = await client.send(new GetItemCommand({
+        TableName: table, Key: key(number), ProjectionExpression: "#t, #b, #l", ExpressionAttributeNames: { "#t": "text", "#b": "busy", "#l": "language" },
+      }));
+      const text = got.Item?.text?.S;
+      const busy = got.Item?.busy?.S;
+      const language = got.Item?.language?.S;
+      return text && busy && language ? { text, busy, language } : undefined;
+    },
+  };
+}
