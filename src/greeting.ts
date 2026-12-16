@@ -9,9 +9,12 @@
  * - Only a language Connect's voices speak, as the flow sets its voice from it.
  * - tafs cloud writes the whole greeting, the line saying an AI answers and how the call is kept included: this keeps
  *   and says it, never adds to it.
+ * - With it, the door's own busy line, said in place of recording on a day past the door's limits: the instance's
+ *   names KIFF's own desk, which is wrong for a business's door.
  */
 export interface Greeting {
   text: string;
+  busy: string;
   language: string;
 }
 
@@ -29,13 +32,20 @@ export function greetingOf(number: string, body: unknown): Greeting | string {
   if (text === "" || text.length > MAX) return `the greeting's words: 1 to ${MAX} characters`;
   // Connect reads text with <, > or & as speech markup in places: none of it is ever passed on.
   if (/[<>&]/.test(text)) return "the greeting's words carry no markup";
+  const busy = typeof b.busy === "string" ? b.busy.replace(/\s+/g, " ").trim() : "";
+  if (busy === "" || busy.length > MAX) return `the busy line's words: 1 to ${MAX} characters`;
+  if (/[<>&]/.test(busy)) return "the busy line's words carry no markup";
   const language = typeof b.language === "string" ? b.language : "";
   if (!(GREETING_LANGUAGES as readonly string[]).includes(language)) return `the greeting's language is one of ${GREETING_LANGUAGES.join(", ")}`;
-  return { text, language };
+  return { text, busy, language };
 }
 
-/** What the gate answers the flow: Connect takes a flat map of strings, and the greeting only with an open line. */
+/**
+ * What the gate answers the flow: Connect takes a flat map of strings. An open line carries the door's greeting, a busy
+ * one its busy line, each with the language for the flow's voice; a number that's no door carries neither.
+ */
 export function gateAnswer(took: "open" | "busy" | "no door", greeting: Greeting | undefined): Record<string, string> {
-  if (took !== "open" || greeting === undefined) return { gate: took };
+  if (took === "no door" || greeting === undefined) return { gate: took };
+  if (took === "busy") return { gate: took, busy: greeting.busy, language: greeting.language };
   return { gate: took, greeting: greeting.text, language: greeting.language };
 }

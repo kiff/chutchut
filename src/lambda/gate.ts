@@ -9,8 +9,8 @@ import { claimed } from "./doors.js";
 import { secret } from "./secrets.js";
 
 // The gate Connect's flow invokes before it records anything: `gate` open takes the caller's message, anything else has the
-// flow say the line is busy and hang up. With an open line it hands the flow the door's own greeting (greeting.ts), if
-// tafs cloud set one; the flow says the instance's own otherwise. Connect gives a flow's function a few seconds, so this
+// flow say the line is busy and hang up. With an open line it hands the flow the door's own greeting (greeting.ts), and
+// with a busy one the door's own busy line, if tafs cloud set them; the flow says the instance's own otherwise. Connect gives a flow's function a few seconds, so this
 // does nothing else.
 const c = callConfig(process.env);
 const connect = new ConnectClient({ region: c.region });
@@ -30,7 +30,7 @@ export async function handler(event: unknown): Promise<Record<string, string>> {
   const took = await gate(call.door, call.caller, {
     doors, limits: c.limits, bump: (k) => store.bump(k), callerKey: await secret(c.home, c.callerKeyParam), now: () => new Date(),
   });
-  return gateAnswer(took, took === "open" ? await doorGreeting(call.door) : undefined);
+  return gateAnswer(took, took !== "no door" ? await doorGreeting(call.door) : undefined);
 }
 
 // A greeting that can't be read within a second is left out: the caller hears the instance's own, never a lost call.

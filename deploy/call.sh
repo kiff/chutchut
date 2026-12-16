@@ -38,7 +38,8 @@
 #
 # The flow itself (the greeting, the gate, the recording of at most 3 minutes, the busy line) is the instance's, made in
 # Connect; this script doesn't publish it. With an open line the gate may hand it a door's own greeting
-# (`$.External.greeting`, and `$.External.language` for its Set voice): the flow says that one, else its own. The instance must record to nothing else: every recording it makes lands in
+# (`$.External.greeting`, and `$.External.language` for its Set voice), and with a busy one the door's own busy line
+# (`$.External.busy`): the flow says those, else its own. The instance must record to nothing else: every recording it makes lands in
 # this bucket, is deleted within a day, and a recording of a call to a door is filed. So `up` refuses an instance that
 # already records to another bucket.
 set -euo pipefail
