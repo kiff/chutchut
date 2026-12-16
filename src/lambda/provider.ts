@@ -1,6 +1,7 @@
 import { DynamoDBClient, GetItemCommand } from "@aws-sdk/client-dynamodb";
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
-import { dynamoSending, dynamoStore } from "../dynamo.js";
+import { dynamoSending, dynamoStore, greetings } from "../dynamo.js";
+import { greetingOf } from "../greeting.js";
 import { mimeOf } from "../mime.js";
 import { sendReply, sentHeaders, type Reply } from "../send.js";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
@@ -10,8 +11,9 @@ import { authorized, callJson, MESSAGE_ID, readable, receivedJson } from "../pro
 import type { Auth } from "../ses.js";
 import { secret } from "./secrets.js";
 
-// tafs cloud's read of one message (GET /emails/receiving/{id}), of one call (GET /calls/{id}), and its replies
-// (POST /emails), behind a function URL and the read key.
+// tafs cloud's read of one message (GET /emails/receiving/{id}), of one call (GET /calls/{id}), its replies
+// (POST /emails), and a phone door's own greeting (PUT and DELETE /phone/greetings/{number}), behind a function URL and
+// the read key.
 const c = config(process.env);
 const db = new DynamoDBClient({ region: c.region });
 const s3 = new S3Client({ region: c.region });
@@ -29,6 +31,8 @@ export async function handler(event: UrlEvent) {
   if (c.mode !== "tafs" || c.readKeyParam === undefined) return answer(404, { error: "not found" });
   if (!authorized(event.headers?.authorization, await secret(c.region, c.readKeyParam))) return answer(401, { error: "unauthorized" });
   if (event.rawPath === "/emails" && event.requestContext?.http?.method === "POST") return send(event);
+  const greet = /^\/phone\/greetings\/([^/]+)$/.exec(event.rawPath ?? "");
+  if (greet !== null) return setGreeting(greet[1]!.replace(/^%2B/i, "+"), event);
   const call = /^\/calls\/([^/]+)$/.exec(event.rawPath ?? "");
   if (call !== null && event.requestContext?.http?.method === "GET") return readCall(call[1]!);
   const m = /^\/emails\/receiving\/([^/]+)$/.exec(event.rawPath ?? "");
@@ -114,4 +118,27 @@ async function send(event: UrlEvent) {
     },
   });
   return answer(out.status, out.status === 200 ? { id: reply.idempotencyKey } : { error: out.said });
+}
+
+// A phone door's own greeting, set or cleared by tafs cloud for the door's taf. Set takes the whole greeting, as the
+// gate hands it to the flow; cleared, the flow says the instance's own.
+async function setGreeting(number: string, event: UrlEvent) {
+  const method = event.requestContext?.http?.method;
+  const kept = greetings(db, c.table);
+  if (method === "DELETE") {
+    if (!/^\+[1-9][0-9]{6,14}$/.test(number)) return answer(400, { error: "not a phone number" });
+    await kept.clear(number);
+    return answer(200, { number, greeting: null });
+  }
+  if (method !== "PUT") return answer(404, { error: "not found" });
+  let body: unknown;
+  try {
+    body = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body ?? "", "base64").toString("utf8") : event.body ?? "");
+  } catch {
+    return answer(400, { error: "not JSON" });
+  }
+  const g = greetingOf(number, body);
+  if (typeof g === "string") return answer(400, { error: g });
+  await kept.set(number, g);
+  return answer(200, { number, greeting: g });
 }

@@ -27,6 +27,7 @@ It runs in one of two modes (`CHUTCHUT_MODE`):
 A number on an Amazon Connect instance (us-east-1) is a door too, with the mail door's rules:
 
 - **Before anything is recorded,** the instance's flow asks the gate: a number that is no door answers nothing, and past a day's limits (per caller, per door and in all) the flow says the line is busy and takes no message. A caller is counted by a keyed hash of their number (its key in SSM, as the webhook's secret is), so no counter keeps it.
+- **A door's own greeting:** tafs cloud sets it for the door's taf (`PUT /phone/greetings/{number}`, with the read key; `DELETE` clears it): its words, on one line with no markup, and a language Connect's voices speak. With an open line the gate hands it to the flow, which says it before the tone; a door with none, or one not read within a second, gets the instance's own.
 - **A voicemail** of at most 3 minutes is the flow's own recording. It's transcribed (Amazon Transcribe, us-east-1) by channel, and only the caller's channel is kept, so the call's own prompts never reach the transcript. Then its audio is deleted, whatever happens. The bucket deletes anything left after a day.
 - **Only the transcript and the call's record cross** to chutchut's home region (eu-west-1), filed once by the call's id, and tafs cloud is told by the call's id alone, signed as the mail door's webhook is. tafs cloud reads it (`GET /calls/{id}`, with the read key) with the caller's last 4 digits only: the full number stays in chutchut, for a person's call back.
 
