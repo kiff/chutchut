@@ -1,6 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { type CallDeps, type Filed, type GateDeps, gate, signedCall, transcriptionJob, voicemail } from "../src/call.js";
+import { type CallDeps, type Filed, type GateDeps, callerWords, gate, signedCall, transcriptionJob, voicemail } from "../src/call.js";
 
 const DOOR = "+5716011234";
 const CALLER = "+573001234567";
@@ -166,5 +166,36 @@ describe("the signed crossing", () => {
 
   it("refuses to sign an id that isn't a call's", () => {
     expect(() => signedCall("k", "../x", NOW)).toThrow();
+  });
+});
+
+describe("callerWords: a voicemail's transcript is the caller's channel only (T22)", () => {
+  // Transcribe's answer for a stereo file with channel identification: Connect's flow recording puts the flow's
+  // prompts on the left channel (ch_0) and the caller on the right (ch_1).
+  const item = (content: string, type = "pronunciation") => ({ type, alternatives: [{ content }] });
+  const answer = (ch0: string[], ch1: string[]) => ({
+    results: {
+      transcripts: [{ transcript: [...ch0, ...ch1].join(" ") }],
+      channel_labels: { number_of_channels: 2, channels: [
+        { channel_label: "ch_0", items: ch0.map((w) => item(w)) },
+        { channel_label: "ch_1", items: [...ch1.slice(0, -1).map((w) => item(w)), item(ch1[ch1.length - 1] ?? ""), item(".", "punctuation")] },
+      ] },
+    },
+  });
+
+  it("keeps the caller's words and none of the greeting's", () => {
+    const got = callerWords(answer(["Hola", "deje", "su", "mensaje"], ["quiero", "devolver", "mi", "pedido"]));
+    expect(got).toBe("quiero devolver mi pedido.");
+    expect(got).not.toMatch(/mensaje|Hola/u);
+  });
+
+  it("is empty when only the flow spoke", () => {
+    expect(callerWords({ results: { channel_labels: { channels: [{ channel_label: "ch_0", items: [item("Hola")] }, { channel_label: "ch_1", items: [] }] } } })).toBe("");
+    expect(callerWords({ results: { channel_labels: { channels: [{ channel_label: "ch_0", items: [item("Hola")] }] } } })).toBe("");
+  });
+
+  it("never falls back to the combined transcript when the channels are missing", () => {
+    expect(callerWords({ results: { transcripts: [{ transcript: "Hola deje su mensaje" }] } })).toBe("");
+    expect(callerWords(undefined)).toBe("");
   });
 });

@@ -116,6 +116,26 @@ export async function voicemail(v: Voicemail, d: CallDeps): Promise<Took> {
 }
 
 /** The Transcribe job for a call, named with the deployment's prefix, as its role allows (`<name>-call-*`). */
+/**
+ * The caller's words in Transcribe's answer for a voicemail, transcribed with channel identification. Connect's flow
+ * recording keeps the flow's own prompts on the left channel (ch_0) and the caller on the right (ch_1), so only ch_1's
+ * words are the caller's: the greeting never reaches a transcript, wherever the flow turns recording on. An answer with
+ * no ch_1 is no words at all, never the combined transcript, which would carry the prompts.
+ */
+export function callerWords(answer: unknown): string {
+  type Item = { type?: string; alternatives?: Array<{ content?: string }> };
+  const channels = (answer as { results?: { channel_labels?: { channels?: Array<{ channel_label?: string; items?: Item[] }> } } } | undefined)
+    ?.results?.channel_labels?.channels;
+  const caller = Array.isArray(channels) ? channels.find((ch) => ch?.channel_label === "ch_1") : undefined;
+  let out = "";
+  for (const it of caller?.items ?? []) {
+    const word = it?.alternatives?.[0]?.content ?? "";
+    if (word === "") continue;
+    out += it.type === "punctuation" || out === "" ? word : ` ${word}`;
+  }
+  return out.trim();
+}
+
 export function transcriptionJob(name: string, contactId: string): string {
   return `${name}-call-${contactId}`;
 }
