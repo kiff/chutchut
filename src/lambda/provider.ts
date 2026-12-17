@@ -1,6 +1,7 @@
 import { DynamoDBClient, GetItemCommand } from "@aws-sdk/client-dynamodb";
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
-import { dynamoSending, dynamoStore, greetings } from "../dynamo.js";
+import { dynamoSending, dynamoStore, greetings, lives } from "../dynamo.js";
+import { liveOf } from "../live.js";
 import { greetingOf } from "../greeting.js";
 import { mimeOf } from "../mime.js";
 import { sendReply, sentHeaders, type Reply } from "../send.js";
@@ -33,6 +34,8 @@ export async function handler(event: UrlEvent) {
   if (event.rawPath === "/emails" && event.requestContext?.http?.method === "POST") return send(event);
   const greet = /^\/phone\/greetings\/([^/]+)$/.exec(event.rawPath ?? "");
   if (greet !== null) return setGreeting(greet[1]!.replace(/^%2B/i, "+"), event);
+  const live = /^\/phone\/live\/([^/]+)$/.exec(event.rawPath ?? "");
+  if (live !== null) return setLive(live[1]!.replace(/^%2B/i, "+"), event);
   const call = /^\/calls\/([^/]+)$/.exec(event.rawPath ?? "");
   if (call !== null && event.requestContext?.http?.method === "GET") return readCall(call[1]!);
   const m = /^\/emails\/receiving\/([^/]+)$/.exec(event.rawPath ?? "");
@@ -118,6 +121,29 @@ async function send(event: UrlEvent) {
     },
   });
   return answer(out.status, out.status === 200 ? { id: reply.idempotencyKey } : { error: out.said });
+}
+
+// A phone door's live words, set or cleared by tafs cloud for the door's taf (live.ts). Set takes them whole, as the gate
+// hands them to the flow; cleared, the door takes voicemail.
+async function setLive(number: string, event: UrlEvent) {
+  const method = event.requestContext?.http?.method;
+  const kept = lives(db, c.table);
+  if (method === "DELETE") {
+    if (!/^\+[1-9][0-9]{6,14}$/.test(number)) return answer(400, { error: "not a phone number" });
+    await kept.clear(number);
+    return answer(200, { number, live: null });
+  }
+  if (method !== "PUT") return answer(404, { error: "not found" });
+  let body: unknown;
+  try {
+    body = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body ?? "", "base64").toString("utf8") : event.body ?? "");
+  } catch {
+    return answer(400, { error: "not JSON" });
+  }
+  const l = liveOf(number, body);
+  if (typeof l === "string") return answer(400, { error: l });
+  await kept.set(number, l);
+  return answer(200, { number, live: l });
 }
 
 // A phone door's own greeting, set or cleared by tafs cloud for the door's taf. Set takes the whole greeting, as the

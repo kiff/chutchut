@@ -94,3 +94,17 @@ describe("the greeting's record", () => {
     expect(db.sent.every((c) => c instanceof GetItemCommand || c instanceof UpdateItemCommand)).toBe(true);
   });
 });
+
+// A door that answers live (live.ts): an open line hands the flow its live words beside the greeting, which stays for
+// the voicemail fallback; a busy line or no door is never live.
+describe("the gate's answer for a live door", () => {
+  const g = { text: "Gracias por llamar.", busy: "Ocupado.", language: "es-US" };
+  const live = { opening: "Habla con un asistente de IA.", instructions: "Take the request and pass it on.", language: "es-US" };
+  it("carries the live words on an open line, the greeting kept, and never on a busy one", () => {
+    expect(gateAnswer("open", g, live)).toEqual({ gate: "open", greeting: "Gracias por llamar.", language: "es-US",
+      mode: "live", opening: "Habla con un asistente de IA.", instructions: "Take the request and pass it on.", live_language: "es-US" });
+    expect(gateAnswer("busy", g, live)).toEqual({ gate: "busy", busy: "Ocupado.", language: "es-US" });
+    expect(gateAnswer("no door", undefined, live)).toEqual({ gate: "no door" });
+    expect(gateAnswer("open", g)).toEqual({ gate: "open", greeting: "Gracias por llamar.", language: "es-US" });
+  });
+});
