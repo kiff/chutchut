@@ -108,5 +108,19 @@ export function callJson(item: Record<string, Attr> | undefined, now: Date): Rec
     object: "call", id: item.callId?.S ?? item.pk.S.slice("call#".length), door: item.door?.S ?? "", caller_last4: item.last4?.S ?? "",
     created_at: item.at?.S ?? "", seconds: Number(item.seconds?.N ?? "0"), heard: item.heard?.BOOL === true, transcript: item.transcript?.S ?? "",
     ...(item.language?.S ? { language: item.language.S } : {}),
+    // A live call: Connect's voice AI answered it, and both sides' turns are the record. The caller's words are still its
+    // transcript alone; what the bot said is never theirs.
+    ...(item.mode?.S === "live" ? { mode: "live", turns: turnsOf(item.turns?.S) } : {}),
   };
+}
+
+function turnsOf(raw: string | undefined): Array<{ who: string; text: string }> {
+  try {
+    const got = JSON.parse(raw ?? "[]");
+    return Array.isArray(got)
+      ? got.filter((t) => (t?.who === "caller" || t?.who === "assistant") && typeof t?.text === "string").map((t) => ({ who: t.who, text: t.text }))
+      : [];
+  } catch {
+    return [];
+  }
 }

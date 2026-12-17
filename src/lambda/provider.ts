@@ -66,7 +66,7 @@ async function readCall(id: string) {
   if (!CALL_ID.test(id)) return answer(400, { error: "not a call id" });
   // The caller's full number isn't read: only what tafs cloud is given. Every name goes through a #name, since several
   // (`at`, `language`) are DynamoDB reserved words.
-  const fields = ["pk", "callId", "door", "last4", "at", "seconds", "heard", "transcript", "language", "purgeAt"];
+  const fields = ["pk", "callId", "door", "last4", "at", "seconds", "heard", "transcript", "language", "mode", "turns", "purgeAt"];
   const got = await db.send(new GetItemCommand({
     TableName: c.table, Key: { pk: { S: `call#${id}` } }, ConsistentRead: true,
     ProjectionExpression: fields.map((f) => `#${f}`).join(", "), ExpressionAttributeNames: Object.fromEntries(fields.map((f) => [`#${f}`, f])),

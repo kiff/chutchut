@@ -80,6 +80,9 @@ export interface Filed {
   heard: boolean;
   transcript: string;
   language?: string;
+  /** A live call (livecall.ts): Connect's voice AI answered it, and its turns, in order, are kept for the record. */
+  mode?: "live";
+  turns?: import("./livecall.js").Turn[];
   purgeAt: string;
 }
 

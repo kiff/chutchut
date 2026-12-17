@@ -236,6 +236,8 @@ export function fileCall(client: Pick<DynamoDBClient, "send">, table: string): (
       purgeAt: { S: f.purgeAt }, expiresAt: { N: String(Math.floor(Date.parse(f.purgeAt) / 1000)) },
     };
     if (f.language !== undefined) fields.language = { S: f.language };
+    if (f.mode === "live") fields.mode = { S: "live" };
+    if (f.turns !== undefined) fields.turns = { S: JSON.stringify(f.turns) };
     try {
       await client.send(new PutItemCommand({ TableName: table, Item: fields, ConditionExpression: "attribute_not_exists(pk)" }));
       return true;
