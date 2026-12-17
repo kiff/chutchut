@@ -48,7 +48,7 @@ export function gateAnswer(took: "open" | "busy" | "no door", greeting: Greeting
   // An open line whose door answers live: the flow's live branch, told only the door's words. Its greeting stays, for the
   // voicemail the flow falls back to. A busy line or no door is never live.
   const lively: Record<string, string> = took === "open" && live !== undefined
-    ? { mode: "live", opening: live.opening, instructions: live.instructions, live_language: live.language } : {};
+    ? { mode: "live", opening: live.opening, instructions: live.instructions, purpose: live.purpose, live_language: live.language } : {};
   if (took === "no door" || greeting === undefined) return { gate: took, ...lively };
   if (took === "busy") return { gate: took, busy: greeting.busy, language: greeting.language };
   return { gate: took, greeting: greeting.text, language: greeting.language, ...lively };
