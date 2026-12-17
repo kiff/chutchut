@@ -299,3 +299,28 @@ export function greetings(client: Pick<DynamoDBClient, "send">, table: string) {
     },
   };
 }
+
+/** A phone door's live words (live.ts), kept beside its greeting, by its number. */
+export function lives(client: Pick<DynamoDBClient, "send">, table: string) {
+  const key = (number: string) => ({ pk: { S: `live#${number}` } });
+  const names = { "#o": "opening", "#i": "instructions", "#p": "purpose", "#l": "language" };
+  return {
+    async set(number: string, l: import("./live.js").Live): Promise<void> {
+      await client.send(new UpdateItemCommand({
+        TableName: table, Key: key(number), UpdateExpression: "SET #o = :o, #i = :i, #p = :p, #l = :l", ExpressionAttributeNames: names,
+        ExpressionAttributeValues: { ":o": { S: l.opening }, ":i": { S: l.instructions }, ":p": { S: l.purpose }, ":l": { S: l.language } },
+      }));
+    },
+    async clear(number: string): Promise<void> {
+      await client.send(new UpdateItemCommand({ TableName: table, Key: key(number), UpdateExpression: "REMOVE #o, #i, #p, #l", ExpressionAttributeNames: names }));
+    },
+    async get(number: string): Promise<import("./live.js").Live | undefined> {
+      const got = await client.send(new GetItemCommand({ TableName: table, Key: key(number), ProjectionExpression: "#o, #i, #p, #l", ExpressionAttributeNames: names }));
+      const opening = got.Item?.opening?.S;
+      const instructions = got.Item?.instructions?.S;
+      const purpose = got.Item?.purpose?.S;
+      const language = got.Item?.language?.S;
+      return opening && instructions && purpose && language ? { opening, instructions, purpose, language } : undefined;
+    },
+  };
+}

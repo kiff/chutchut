@@ -1,0 +1,1 @@
+- **A phone door can answer live:** tafs cloud sets a door's live words (`PUT /phone/live/{number}`; `DELETE` clears them), and on an open line the gate hands them to the flow (`mode`, `opening`, `instructions`, `purpose`, `live_language`) beside the greeting, which stays for the voicemail. A busy line is never live.

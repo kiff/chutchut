@@ -31,7 +31,8 @@
 # The functions (built by `npm run build`, Node 22 on arm64, logs kept 30 days), each with a role that may do only what
 # it does:
 #   - the gate, which the instance's flow invokes before recording: counts the call in the table, reads which numbers
-#     are doors, and a door's own greeting (only `greeting#` items: never a filed call); at most a few seconds;
+#     are doors, and a door's own greeting and live words (only `greeting#` and `live#` items: never a filed call); at
+#     most a few seconds;
 #   - the call function: reads the contact, has the recording transcribed (Transcribe writes under transcripts/), files
 #     the call, reads the webhook's secret, and deletes the recording and its transcript; up to 10 minutes, since
 #     transcribing waits up to 5.
@@ -103,7 +104,7 @@ function_policy() { # account function
   case "$2" in
     gate) own="{\"Sid\":\"Count\",\"Effect\":\"Allow\",\"Action\":\"dynamodb:UpdateItem\",\"Resource\":\"$table\"},
  {\"Sid\":\"Greeting\",\"Effect\":\"Allow\",\"Action\":\"dynamodb:GetItem\",\"Resource\":\"$table\",
-  \"Condition\":{\"ForAllValues:StringLike\":{\"dynamodb:LeadingKeys\":[\"greeting#*\"]}}},
+  \"Condition\":{\"ForAllValues:StringLike\":{\"dynamodb:LeadingKeys\":[\"greeting#*\",\"live#*\"]}}},
  $numbers,
  {\"Sid\":\"CallerKey\",\"Effect\":\"Allow\",\"Action\":\"ssm:GetParameter\",\"Resource\":\"arn:aws:ssm:$HOME_REGION:$1:parameter$CALLER_KEY_PARAM\"}" ;;
     call) own="{\"Sid\":\"File\",\"Effect\":\"Allow\",\"Action\":[\"dynamodb:GetItem\",\"dynamodb:PutItem\",\"dynamodb:UpdateItem\"],\"Resource\":\"$table\"},

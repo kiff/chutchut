@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
+import { greetings, lives } from "../src/dynamo.js";
 
 // The policies deploy/call.sh sets for the phone door, read with no AWS access (its `policies` mode, a made-up account).
 const INSTANCE = "arn:aws:connect:us-east-1:000000000000:instance/3f1c2a4e-0000-4000-8000-000000000001";
@@ -8,7 +9,7 @@ const env = {
   CHUTCHUT_WEBHOOK_SECRET_PARAM: "/chutchut/webhook-secret", CHUTCHUT_CALLER_KEY_PARAM: "/chutchut/caller-key",
 };
 const policies = JSON.parse(execFileSync("bash", ["deploy/call.sh", "policies"], { env }).toString());
-type Policy = { Statement: { Sid?: string; Effect: string; Action: string | string[]; Resource: string | string[] }[] };
+type Policy = { Statement: { Sid?: string; Effect: string; Action: string | string[]; Resource: string | string[]; Condition?: Record<string, Record<string, string[]>> }[] };
 const actions = (p: Policy) =>
   p.Statement.flatMap((s) => ([] as string[]).concat(s.Action).flatMap((a) => ([] as string[]).concat(s.Resource).map((r) => `${a} ${r}`))).sort();
 const table = "arn:aws:dynamodb:eu-west-1:000000000000:table/chutchut-mail";
@@ -57,12 +58,24 @@ describe("the phone door's deploy", () => {
     ].sort());
   });
 
-  it("lets the gate read only greetings from the table: never a filed call, with its caller's full number", () => {
+  it("lets the gate read only greetings and live words from the table: never a filed call, with its caller's full number", () => {
     const read = (policies.gate as Policy).Statement.filter((s) => ([] as string[]).concat(s.Action).includes("dynamodb:GetItem"));
     expect(read).toEqual([expect.objectContaining({
       Sid: "Greeting", Action: "dynamodb:GetItem", Resource: table,
-      Condition: { "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["greeting#*"] } },
+      Condition: { "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["greeting#*", "live#*"] } },
     })]);
+  });
+
+  // A read the role doesn't allow is denied, and the gate reads the denial as nothing kept: a door would take voicemail
+  // with no error anywhere. So every key the gate's two reads ask for is checked against the role, not only the list.
+  it("lets the gate read every key its greeting and live-words reads ask for", async () => {
+    const keys: string[] = [];
+    const client = { send: async (cmd: { input: { Key?: { pk?: { S?: string } } } }) => { keys.push(cmd.input.Key?.pk?.S ?? ""); return {}; } };
+    await greetings(client as never, "t").get("+15551230000");
+    await lives(client as never, "t").get("+15551230000");
+    const allowed = (policies.gate as Policy).Statement.find((s) => s.Sid === "Greeting")!.Condition!["ForAllValues:StringLike"]!["dynamodb:LeadingKeys"]!;
+    expect(keys).toHaveLength(2);
+    for (const k of keys) expect(allowed.some((pattern: string) => k.startsWith(pattern.replace(/\*$/, "")))).toBe(true);
   });
 
   it("names * only for listing the instance's numbers, which IAM can't scope to a resource", () => {

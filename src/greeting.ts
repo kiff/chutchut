@@ -44,8 +44,12 @@ export function greetingOf(number: string, body: unknown): Greeting | string {
  * What the gate answers the flow: Connect takes a flat map of strings. An open line carries the door's greeting, a busy
  * one its busy line, each with the language for the flow's voice; a number that's no door carries neither.
  */
-export function gateAnswer(took: "open" | "busy" | "no door", greeting: Greeting | undefined): Record<string, string> {
-  if (took === "no door" || greeting === undefined) return { gate: took };
+export function gateAnswer(took: "open" | "busy" | "no door", greeting: Greeting | undefined, live?: import("./live.js").Live): Record<string, string> {
+  // An open line whose door answers live: the flow's live branch, told only the door's words. Its greeting stays, for the
+  // voicemail the flow falls back to. A busy line or no door is never live.
+  const lively: Record<string, string> = took === "open" && live !== undefined
+    ? { mode: "live", opening: live.opening, instructions: live.instructions, purpose: live.purpose, live_language: live.language } : {};
+  if (took === "no door" || greeting === undefined) return { gate: took, ...lively };
   if (took === "busy") return { gate: took, busy: greeting.busy, language: greeting.language };
-  return { gate: took, greeting: greeting.text, language: greeting.language };
+  return { gate: took, greeting: greeting.text, language: greeting.language, ...lively };
 }
